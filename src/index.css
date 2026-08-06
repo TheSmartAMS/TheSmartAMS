@@ -1,0 +1,121 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-display: 'Plus Jakarta Sans', system-ui, sans-serif;
+
+  /* Brand palette — Dark Navy primary, Royal Blue secondary, Gold accent */
+  --color-navy-50: #eef1f6;
+  --color-navy-100: #d4dbe8;
+  --color-navy-200: #a9b6d1;
+  --color-navy-300: #7d91ba;
+  --color-navy-400: #526ca0;
+  --color-navy-500: #345081;
+  --color-navy-600: #28406a;
+  --color-navy-700: #1e3152;
+  --color-navy-800: #162339;
+  --color-navy-900: #0f1a2a;
+  --color-navy-950: #08111c;
+
+  --color-royal-50: #eef4ff;
+  --color-royal-100: #d9e6ff;
+  --color-royal-200: #bcd2ff;
+  --color-royal-300: #8eb4ff;
+  --color-royal-400: #5a8cff;
+  --color-royal-500: #3366ff;
+  --color-royal-600: #1f47f5;
+  --color-royal-700: #1735e1;
+  --color-royal-800: #192cb6;
+  --color-royal-900: #1a2c8f;
+  --color-royal-950: #141b57;
+
+  --color-gold-50: #fdf9ec;
+  --color-gold-100: #faf0ca;
+  --color-gold-200: #f6e08f;
+  --color-gold-300: #f0c944;
+  --color-gold-400: #e9b724;
+  --color-gold-500: #d29613;
+  --color-gold-600: #b2760f;
+  --color-gold-700: #8d5710;
+  --color-gold-800: #744513;
+  --color-gold-900: #623a14;
+
+  --color-success-500: #16a34a;
+  --color-success-600: #15803d;
+  --color-warning-500: #f59e0b;
+  --color-warning-600: #d97706;
+  --color-error-500: #dc2626;
+  --color-error-600: #b91c1c;
+
+  --color-surface: #ffffff;
+  --color-canvas: #f5f7fb;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-canvas);
+  color: var(--color-navy-900);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, .font-display {
+  font-family: var(--font-display);
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #cbd3e1; border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: #94a3b8; background-clip: content-box; }
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes scale-in {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes slide-in-right {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(51,102,255,0.4); }
+  70% { box-shadow: 0 0 0 12px rgba(51,102,255,0); }
+  100% { box-shadow: 0 0 0 0 rgba(51,102,255,0); }
+}
+@keyframes shimmer {
+  100% { transform: translateX(100%); }
+}
+@keyframes scan-line {
+  0% { top: 0; }
+  100% { top: 100%; }
+}
+
+.animate-fade-in { animation: fade-in 0.4s ease-out; }
+.animate-fade-up { animation: fade-up 0.5s ease-out both; }
+.animate-scale-in { animation: scale-in 0.25s ease-out; }
+.animate-slide-in-right { animation: slide-in-right 0.3s ease-out; }
+.animate-pulse-ring { animation: pulse-ring 2s infinite; }
+
+.skeleton {
+  background: linear-gradient(90deg, #e5e7eb 0%, #f3f4f6 50%, #e5e7eb 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+
+/* QR scanner video fit */
+.qr-video video {
+  object-fit: cover;
+  border-radius: 12px;
+}
