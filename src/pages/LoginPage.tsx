@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { GraduationCap, Eye, EyeOff, LogIn, ShieldCheck, QrCode, Users } from 'lucide-react';
+import { GraduationCap, Eye, EyeOff, LogIn, ShieldCheck, QrCode, Users, Briefcase, BookOpen, BedDouble, Bus } from 'lucide-react';
 import { Button, Input, Select, Badge } from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
-import { staticData } from '@/lib/store';
-import type { Role } from '@/types';
 
-const DEMO_ACCOUNTS = [
+const IS_DEV_MODE = import.meta.env.DEV;
+
+const DEMO_ACCOUNTS = IS_DEV_MODE ? [
   { username: 'admin', password: 'admin123', role: 'Admin', icon: ShieldCheck, color: 'bg-navy-700' },
   { username: 'principal', password: 'principal123', role: 'Principal', icon: Users, color: 'bg-royal-600' },
   { username: 'chairman', password: 'chairman123', role: 'Chairman', icon: Users, color: 'bg-navy-800' },
@@ -18,9 +18,7 @@ const DEMO_ACCOUNTS = [
   { username: 'library001', password: 'library123', role: 'Librarian', icon: BookOpen, color: 'bg-success-500' },
   { username: 'warden001', password: 'warden123', role: 'Hostel Warden', icon: BedDouble, color: 'bg-error-600' },
   { username: 'transport001', password: 'transport123', role: 'Transport Manager', icon: Bus, color: 'bg-royal-400' },
-];
-
-import { Briefcase, BookOpen, BedDouble, Bus } from 'lucide-react';
+] : [];
 
 export function LoginPage() {
   const { login } = useAuth();
@@ -33,30 +31,40 @@ export function LoginPage() {
   const [remember, setRemember] = useState(true);
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    const user = login(username, password);
+    setLoading(true);
+    const { user, error: loginError } = await login(username, password, role || undefined, remember);
+    setLoading(false);
     if (user) {
       show('success', `Welcome back, ${user.name}!`);
       navigate(user.role === 'parent' ? '/dashboard/parents' : '/dashboard');
     } else {
-      setError('Invalid credentials. Use a demo account below.');
-      show('error', 'Login failed. Check credentials.');
+      setError(loginError || 'Invalid credentials.');
+      show('error', loginError || 'Login failed. Check credentials.');
     }
   };
 
-  const quickLogin = (u: string, p: string, student = false) => {
+  const quickLogin = async (u: string, p: string, student = false) => {
     if (student) {
       navigate('/student/login', { state: { registrationNumber: u, password: p } });
       return;
     }
     setUsername(u);
     setPassword(p);
-    const user = login(u, p);
+    setError('');
+    setLoading(true);
+    const { user, error: loginError } = await login(u, p, undefined, remember);
+    setLoading(false);
     if (user) {
       show('success', `Logged in as ${user.name}`);
       navigate(user.role === 'parent' ? '/dashboard/parents' : '/dashboard');
+    } else {
+      setError(loginError || 'Unable to sign in.');
+      show('error', loginError || 'Unable to sign in.');
     }
   };
 
@@ -89,32 +97,39 @@ export function LoginPage() {
       </div>
 
       {/* Right login form */}
-      <div className="flex-1 flex items-center justify-center p-6 bg-canvas overflow-y-auto">
+      <div className="flex-1 flex items-center justify-center p-6 bg-canvas dark:bg-navy-950 overflow-y-auto">
         <div className="w-full max-w-md py-8">
           <Link to="/" className="lg:hidden flex items-center gap-2.5 mb-8">
             <div className="w-10 h-10 rounded-xl bg-navy-800 flex items-center justify-center">
               <GraduationCap className="w-6 h-6 text-gold-400" />
             </div>
-            <div><p className="font-display font-extrabold text-navy-900">THE SMART AMS</p><p className="text-[10px] text-gray-500">Smart Academic Management System</p></div>
+            <div><p className="font-display font-extrabold text-navy-900 dark:text-white">THE SMART AMS</p><p className="text-[10px] text-gray-500 dark:text-navy-300">Smart Academic Management System</p></div>
           </Link>
 
-          <h2 className="font-display text-2xl font-bold text-navy-900 mb-1">Sign In</h2>
-          <p className="text-gray-500 text-sm mb-6">Enter your credentials to access your dashboard.</p>
+          <h2 className="font-display text-2xl font-bold text-navy-900 dark:text-white mb-1">Sign In</h2>
+          <p className="text-gray-500 dark:text-navy-300 text-sm mb-6">Enter your credentials to access your dashboard.</p>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <Input label="User ID" placeholder="Enter your username" value={username} onChange={e => setUsername(e.target.value)} required autoFocus />
+            <Input label="User ID" placeholder="Enter your username" value={username} onChange={e => setUsername(e.target.value)} required autoFocus autoComplete="username" />
             <div>
-              <label className="block text-sm font-medium text-navy-700 mb-1.5">Password</label>
+              <label htmlFor="login-password" className="block text-sm font-medium text-navy-700 dark:text-navy-200 mb-1.5">Password</label>
               <div className="relative">
                 <input
+                  id="login-password"
                   type={showPwd ? 'text' : 'password'}
                   placeholder="Enter your password"
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   required
-                  className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-gray-200 bg-white text-navy-900 placeholder:text-gray-400 transition focus:outline-none focus:ring-2 focus:ring-royal-500/20 focus:border-royal-400"
+                  autoComplete="current-password"
+                  className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-gray-200 dark:border-navy-700 bg-white dark:bg-navy-900 text-navy-900 dark:text-navy-50 placeholder:text-gray-400 dark:placeholder:text-navy-400 transition focus:outline-none focus:ring-2 focus:ring-royal-500/20 focus:border-royal-400"
                 />
-                <button type="button" onClick={() => setShowPwd(!showPwd)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+                <button
+                  type="button"
+                  onClick={() => setShowPwd(!showPwd)}
+                  aria-label={showPwd ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-navy-200"
+                >
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
@@ -133,44 +148,55 @@ export function LoginPage() {
               <option value="transport_manager">Transport Manager</option>
             </Select>
             <div className="flex items-center justify-between">
-              <label className="flex items-center gap-2 text-sm text-gray-600 cursor-pointer">
+              <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-navy-300 cursor-pointer">
                 <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} className="w-4 h-4 rounded accent-royal-600" />
                 Remember Me
               </label>
-              <button type="button" className="text-sm text-royal-600 hover:text-royal-700 font-medium">Forgot Password?</button>
+              <button
+                type="button"
+                onClick={() => show('info', 'Please contact your system administrator to reset your password.')}
+                className="text-sm text-royal-600 dark:text-royal-400 hover:text-royal-700 font-medium"
+              >
+                Forgot Password?
+              </button>
             </div>
-            {error && <div className="text-sm text-red-500 bg-red-50 rounded-xl px-3 py-2">{error}</div>}
-            <Button type="submit" variant="primary" size="lg" className="w-full" icon={<LogIn className="w-4 h-4" />}>Sign In</Button>
-            <Link to="/student/login" className="block text-center text-sm font-medium text-royal-600 hover:text-royal-700">
+            {error && <div role="alert" className="text-sm text-red-600 dark:text-red-300 bg-red-50 dark:bg-red-950/50 rounded-xl px-3 py-2">{error}</div>}
+            <Button type="submit" variant="primary" size="lg" className="w-full" loading={loading} icon={<LogIn className="w-4 h-4" />}>
+              {loading ? 'Signing In...' : 'Sign In'}
+            </Button>
+            <Link to="/student/login" className="block text-center text-sm font-medium text-royal-600 dark:text-royal-400 hover:text-royal-700">
               Student Sign In
             </Link>
           </form>
 
-          <div className="mt-8">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="flex-1 h-px bg-gray-200" />
-              <Badge variant="warning">Demo Credentials — Click to Login</Badge>
-              <div className="flex-1 h-px bg-gray-200" />
+          {IS_DEV_MODE && DEMO_ACCOUNTS.length > 0 && (
+            <div className="mt-8">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="flex-1 h-px bg-gray-200 dark:bg-navy-800" />
+                <Badge variant="warning">Demo Credentials (Dev Only) — Click to Login</Badge>
+                <div className="flex-1 h-px bg-gray-200 dark:bg-navy-800" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {DEMO_ACCOUNTS.map(a => (
+                  <button
+                    type="button"
+                    key={a.username}
+                    onClick={() => quickLogin(a.username, a.password, 'student' in a && a.student)}
+                    className="flex items-center gap-2 p-2.5 rounded-xl border border-gray-200 dark:border-navy-800 bg-white dark:bg-navy-900 hover:border-royal-300 dark:hover:border-royal-500 hover:bg-royal-50/50 dark:hover:bg-navy-800 transition text-left group"
+                  >
+                    <div className={`w-8 h-8 rounded-lg ${a.color} flex items-center justify-center flex-shrink-0`}>
+                      <a.icon className="w-4 h-4 text-white" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-navy-900 dark:text-white truncate">{a.role}</p>
+                      <p className="text-[10px] text-gray-500 dark:text-navy-300 truncate">{a.username}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-gray-400 dark:text-navy-400 mt-4 text-center">Development preview only — automatically excluded from production bundles.</p>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              {DEMO_ACCOUNTS.map(a => (
-                <button
-                  key={a.username}
-                  onClick={() => quickLogin(a.username, a.password, 'student' in a && a.student)}
-                  className="flex items-center gap-2 p-2.5 rounded-xl border border-gray-200 hover:border-royal-300 hover:bg-royal-50/50 transition text-left group"
-                >
-                  <div className={`w-8 h-8 rounded-lg ${a.color} flex items-center justify-center flex-shrink-0`}>
-                    <a.icon className="w-4 h-4 text-white" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-navy-900 truncate">{a.role}</p>
-                    <p className="text-[10px] text-gray-500 truncate">{a.username}</p>
-                  </div>
-                </button>
-              ))}
-            </div>
-            <p className="text-xs text-gray-400 mt-4 text-center">Never store plain-text passwords in production. This is demo mode only.</p>
-          </div>
+          )}
         </div>
       </div>
     </div>

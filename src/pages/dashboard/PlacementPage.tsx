@@ -1,16 +1,23 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Briefcase, Plus, Users, TrendingUp, Award, Eye, CheckCircle2, XCircle,
-  Building2, FileText, Search,
+  Search,
 } from 'lucide-react';
-import { db, staticData } from '@/lib/store';
-import { Card, Badge, Button, Input, Select, Textarea, StatCard, SectionHeader, Avatar, DataTable, EmptyState, ProgressBar } from '@/components/ui';
+import { db } from '@/lib/store';
+import { Card, Badge, Button, Input, Textarea, StatCard, SectionHeader, Avatar, DataTable, EmptyState } from '@/components/ui';
 import { Modal } from '@/components/ui/Modal';
 import { useToast } from '@/context/ToastContext';
 import { useAuth } from '@/context/AuthContext';
 import { useNavigate } from 'react-router-dom';
-import { formatDate } from '@/lib/crypto';
 import type { PlacementDrive } from '@/types';
+
+function parseLpa(text?: string | null): number | null {
+  if (!text) return null;
+  const match = text.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/);
+  if (!match) return null;
+  const val = parseFloat(match[1]);
+  return Number.isFinite(val) ? val : null;
+}
 
 export function PlacementPage() {
   const { show } = useToast();
@@ -19,6 +26,7 @@ export function PlacementPage() {
   const [drives, setDrives] = useState(db.getDrives());
   const [viewDrive, setViewDrive] = useState<PlacementDrive | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'drives' | 'students' | 'companies'>('drives');
 
@@ -47,54 +55,119 @@ export function PlacementPage() {
     hrContact: 'Dr. K. Priya', stipend: '', logoColor: '#3366ff',
   });
 
-  const handleCreate = (status: 'draft' | 'published') => {
+  const handleCreate = async (status: 'draft' | 'published') => {
     if (!form.company.trim() || !form.jobRole.trim()) { show('error', 'Company and Job Role are required.'); return; }
-    const id = `PD${Date.now()}`;
-    const drive: PlacementDrive = {
-      id, company: form.company, logoColor: form.logoColor, jobRole: form.jobRole,
-      description: form.description, location: form.location, package: form.package, stipend: form.stipend || undefined,
-      minCgpa: parseFloat(form.minCgpa), maxArrears: parseInt(form.maxArrears), minTenth: parseInt(form.minTenth), minTwelfth: parseInt(form.minTwelfth),
-      eligibleDepts: form.eligibleDepts.split(',').map(d => d.trim()), batch: form.batch,
-      skills: form.skills.split(',').map(s => s.trim()), deadline: form.deadline, driveDate: form.driveDate,
-      time: form.time, venue: form.venue, vacancies: parseInt(form.vacancies), process: form.process.split(',').map(p => p.trim()),
-      hrContact: form.hrContact, status, eligibleStudents: [], notEligibleStudents: [], applicants: [],
-    };
-    db.saveDrive(drive);
-    setDrives(db.getDrives());
-    db.addAuditLog({ user: user?.username || '', role: user?.role || 'hr_placement', action: `Placement Drive ${status === 'published' ? 'Published' : 'Saved as Draft'}`, module: 'Placement', target: drive.company });
-    setCreateOpen(false);
-    show('success', status === 'published' ? `Drive published for ${drive.company}. Eligibility auto-computed.` : `Drive saved as draft for ${drive.company}.`);
+    setSubmitting(true);
+    try {
+      const drive = await db.createDrive({
+        company: form.company, logoColor: form.logoColor, jobRole: form.jobRole,
+        description: form.description, location: form.location, package: form.package, stipend: form.stipend || undefined,
+        minCgpa: parseFloat(form.minCgpa), maxArrears: parseInt(form.maxArrears, 10), minTenth: parseInt(form.minTenth, 10), minTwelfth: parseInt(form.minTwelfth, 10),
+        eligibleDepts: form.eligibleDepts.split(',').map(d => d.trim()), batch: form.batch,
+        skills: form.skills.split(',').map(s => s.trim()), deadline: form.deadline, driveDate: form.driveDate,
+        time: form.time, venue: form.venue, vacancies: parseInt(form.vacancies, 10), process: form.process.split(',').map(p => p.trim()),
+        hrContact: form.hrContact, status,
+      });
+      setDrives([...db.getDrives()]);
+      setCreateOpen(false);
+      show('success', status === 'published' ? `Drive published for ${drive.company}. Eligibility auto-computed.` : `Drive saved as draft for ${drive.company}.`);
+    } catch (err: any) {
+      show('error', err?.message || 'Failed to save placement drive.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const filteredDrives = drives.filter(d => d.company.toLowerCase().includes(search.toLowerCase()) || d.jobRole.toLowerCase().includes(search.toLowerCase()));
-  const filteredStudents = search ? finalYear.filter(s => s.name.toLowerCase().includes(search.toLowerCase()) || s.registerNo.toLowerCase().includes(search.toLowerCase())) : finalYear;
+  const pkgValues = useMemo(() => {
+    const vals: number[] = [];
+    for (const s of placed) {
+      const v = parseLpa(s.placementPackage);
+      if (v !== null) vals.push(v);
+    }
+    for (const d of drives) {
+      const v = parseLpa(d.package);
+      if (v !== null) vals.push(v);
+    }
+    return vals;
+  }, [placed, drives]);
+
+  const highestLpa = pkgValues.length ? `₹${Math.max(...pkgValues)} LPA` : 'N/A';
+  const avgLpa = pkgValues.length ? `₹${(pkgValues.reduce((a, b) => a + b, 0) / pkgValues.length).toFixed(2)} LPA` : 'N/A';
+
+  const companyDirectory = useMemo(() => {
+    const map = new Map<string, { name: string; roles: Set<string>; packages: string[]; drivesCount: number; placedCount: number; logoColor: string; lastDate?: string }>();
+    for (const d of drives) {
+      const cur = map.get(d.company) || { name: d.company, roles: new Set(), packages: [], drivesCount: 0, placedCount: 0, logoColor: d.logoColor || '#3366ff', lastDate: d.driveDate };
+      cur.roles.add(d.jobRole);
+      if (d.package) cur.packages.push(d.package);
+      cur.drivesCount += 1;
+      cur.lastDate = d.driveDate || cur.lastDate;
+      map.set(d.company, cur);
+    }
+    for (const s of placed) {
+      if (!s.placementCompany) continue;
+      const cur = map.get(s.placementCompany) || { name: s.placementCompany, roles: new Set(['Placed Hire']), packages: [], drivesCount: 0, placedCount: 0, logoColor: '#1e3152' };
+      if (s.placementPackage) cur.packages.push(s.placementPackage);
+      cur.placedCount += 1;
+      map.set(s.placementCompany, cur);
+    }
+    return Array.from(map.values());
+  }, [drives, placed]);
+
+  const filteredDrives = useMemo(
+    () => drives.filter(d => d.company.toLowerCase().includes(search.toLowerCase()) || d.jobRole.toLowerCase().includes(search.toLowerCase())),
+    [drives, search],
+  );
+  const filteredStudents = useMemo(
+    () => (search ? finalYear.filter(s => s.name.toLowerCase().includes(search.toLowerCase()) || s.registerNo.toLowerCase().includes(search.toLowerCase())) : finalYear),
+    [finalYear, search],
+  );
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div><h1 className="font-display text-2xl font-bold text-navy-900">HR & Placement Management</h1><p className="text-sm text-gray-500">Manage placement drives, track student placement and generate reports</p></div>
+        <div><h1 className="font-display text-2xl font-bold text-navy-900 dark:text-white">HR & Placement Management</h1><p className="text-sm text-gray-500 dark:text-navy-300">Manage placement drives, track student placement and generate reports</p></div>
         <Button variant="primary" icon={<Plus className="w-4 h-4" />} onClick={() => setCreateOpen(true)}>Create Drive</Button>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
         <StatCard icon={<Users className="w-5 h-5" />} label="Final Year" value={finalYear.length} color="royal" />
         <StatCard icon={<CheckCircle2 className="w-5 h-5" />} label="Placed" value={placed.length} color="success" />
         <StatCard icon={<XCircle className="w-5 h-5" />} label="Unplaced" value={finalYear.length - placed.length} color="warning" />
-        <StatCard icon={<Award className="w-5 h-5" />} label="Highest" value="₹15 LPA" color="gold" />
-        <StatCard icon={<TrendingUp className="w-5 h-5" />} label="Average" value="₹7.2 LPA" color="navy" />
-        <StatCard icon={<Briefcase className="w-5 h-5" />} label="Companies" value={staticData.COMPANIES.length} color="royal" />
+        <StatCard icon={<Award className="w-5 h-5" />} label="Highest" value={highestLpa} color="gold" />
+        <StatCard icon={<TrendingUp className="w-5 h-5" />} label="Average" value={avgLpa} color="navy" />
+        <StatCard icon={<Briefcase className="w-5 h-5" />} label="Recruiters" value={companyDirectory.length} color="royal" />
       </div>
 
-      <div className="flex gap-2">
+      <div className="flex gap-2 flex-wrap" role="tablist" aria-label="Placement views">
         {(['drives', 'students', 'companies'] as const).map(t => (
-          <button key={t} onClick={() => setTab(t)} className={`px-4 py-2 text-sm font-medium rounded-lg capitalize transition ${tab === t ? 'bg-royal-600 text-white' : 'bg-white text-navy-600 hover:bg-gray-50 border border-gray-200'}`}>{t === 'drives' ? 'Placement Drives' : t === 'students' ? 'Student Performance' : 'Companies'}</button>
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
+            onClick={() => setTab(t)}
+            className={`px-4 py-2 text-sm font-medium rounded-lg capitalize transition ${
+              tab === t
+                ? 'bg-royal-600 text-white'
+                : 'bg-white dark:bg-navy-900 text-navy-600 dark:text-navy-200 hover:bg-gray-50 dark:hover:bg-navy-800 border border-gray-200 dark:border-navy-700'
+            }`}
+          >
+            {t === 'drives' ? 'Placement Drives' : t === 'students' ? 'Student Performance' : 'Companies'}
+          </button>
         ))}
       </div>
 
       {tab === 'drives' && (
         <Card className="p-4">
           <div className="flex gap-3 mb-4">
-            <div className="flex-1 relative"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" /><Input placeholder="Search drives..." value={search} onChange={e => setSearch(e.target.value)} className="pl-9" /></div>
+            <Input
+              className="flex-1"
+              leftIcon={<Search className="w-4 h-4" />}
+              placeholder="Search drives..."
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+            />
           </div>
           <div className="space-y-3">
             {filteredDrives.map(d => (
@@ -122,16 +195,25 @@ export function PlacementPage() {
 
       {tab === 'students' && (
         <Card className="p-4">
-          <div className="flex gap-3 mb-4"><div className="flex-1 relative"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" /><Input placeholder="Search by name or register number..." value={search} onChange={e => setSearch(e.target.value)} className="pl-9" /></div></div>
+          <div className="flex gap-3 mb-4">
+            <Input
+              className="flex-1"
+              leftIcon={<Search className="w-4 h-4" />}
+              placeholder="Search by name or register number..."
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+            />
+          </div>
           <DataTable
+            pageSize={15}
             columns={[
-              { key: 'name', label: 'Student', render: (s: any) => <div className="flex items-center gap-2"><Avatar name={s.name} color={s.photoColor} size="sm" /><div><p className="font-medium text-navy-900">{s.name}</p><p className="text-xs text-gray-500">{s.registerNo}</p></div></div> },
+              { key: 'name', label: 'Student', render: (s: any) => <div className="flex items-center gap-2"><Avatar name={s.name} color={s.photoColor} size="sm" /><div><p className="font-medium text-navy-900 dark:text-white">{s.name}</p><p className="text-xs text-gray-500 dark:text-navy-300">{s.registerNo}</p></div></div> },
               { key: 'departmentCode', label: 'Dept' },
               { key: 'cgpa', label: 'CGPA' },
-              { key: 'arrearCount', label: 'Arrears', render: (s: any) => <Badge variant={s.arrearCount === 0 ? 'success' : 'error'}>{s.arrearCount}</Badge> },
-              { key: 'skills', label: 'Skills', render: (s: any) => <span className="text-xs text-gray-500">{s.skills.length} skills</span> },
+              { key: 'arrearCount', label: 'Arrears', hideOnMobile: true, render: (s: any) => <Badge variant={s.arrearCount === 0 ? 'success' : 'error'}>{s.arrearCount}</Badge> },
+              { key: 'skills', label: 'Skills', hideOnMobile: true, render: (s: any) => <span className="text-xs text-gray-500 dark:text-navy-300">{s.skills.length} skills</span> },
               { key: 'placementStatus', label: 'Status', render: (s: any) => <Badge variant={s.placementStatus === 'placed' ? 'success' : s.placementStatus === 'in_process' ? 'warning' : 'default'}>{s.placementStatus === 'placed' ? `Placed: ${s.placementCompany}` : s.placementStatus === 'in_process' ? 'In Process' : 'Not Placed'}</Badge> },
-              { key: 'readiness', label: 'Readiness', render: (s: any) => { const r = s.readinessScore; const t = r ? r.academics + r.technical + r.aptitude + r.communication + r.projects + r.internships + r.training : 0; return <Badge variant={t >= 70 ? 'success' : t >= 50 ? 'warning' : 'error'}>{t}/100</Badge>; } },
+              { key: 'readiness', label: 'Readiness', hideOnMobile: true, render: (s: any) => { const r = s.readinessScore; const t = r ? r.academics + r.technical + r.aptitude + r.communication + r.projects + r.internships + r.training : 0; return <Badge variant={t >= 70 ? 'success' : t >= 50 ? 'warning' : 'error'}>{t}/100</Badge>; } },
               { key: 'action', label: '', render: (s: any) => <Button size="sm" variant="ghost" onClick={() => navigate(`/dashboard/student-360?reg=${s.registerNo}`)}>360°</Button> },
             ]}
             data={filteredStudents}
@@ -141,22 +223,35 @@ export function PlacementPage() {
       )}
 
       {tab === 'companies' && (
-        <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {staticData.COMPANIES.map(c => (
-            <Card key={c.id} hover className="p-5">
-              <div className="flex items-center gap-3 mb-3">
-                <div className="w-12 h-12 rounded-xl flex items-center justify-center text-white font-bold" style={{ backgroundColor: c.logoColor }}>{c.name.slice(0, 2).toUpperCase()}</div>
-                <div><h3 className="font-display font-bold text-navy-900">{c.name}</h3><p className="text-xs text-gray-500">{c.industry}</p></div>
-              </div>
-              <div className="space-y-1 text-sm"><div className="flex justify-between"><span className="text-gray-500">Package Range</span><span className="font-medium text-navy-900">{c.packageRange}</span></div>{c.visitedDate && <div className="flex justify-between"><span className="text-gray-500">Last Visit</span><span className="font-medium text-navy-900">{c.visitedDate}</span></div>}</div>
-            </Card>
-          ))}
-        </div>
+        companyDirectory.length === 0 ? (
+          <Card className="p-8">
+            <EmptyState icon={<Briefcase className="w-6 h-6" />} title="No Companies Yet" message="Create a placement drive or update student placement offers to populate recruiting partners." />
+          </Card>
+        ) : (
+          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {companyDirectory.map(c => (
+              <Card key={c.name} hover className="p-5">
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="w-12 h-12 rounded-xl flex items-center justify-center text-white font-bold" style={{ backgroundColor: c.logoColor }}>{c.name.slice(0, 2).toUpperCase()}</div>
+                  <div className="min-w-0">
+                    <h3 className="font-display font-bold text-navy-900 dark:text-white truncate">{c.name}</h3>
+                    <p className="text-xs text-gray-500 dark:text-navy-300 truncate">{Array.from(c.roles).join(' · ')}</p>
+                  </div>
+                </div>
+                <div className="space-y-1 text-sm">
+                  <div className="flex justify-between"><span className="text-gray-500 dark:text-navy-300">Packages</span><span className="font-medium text-navy-900 dark:text-white">{c.packages[0] || 'TBD'}</span></div>
+                  <div className="flex justify-between"><span className="text-gray-500 dark:text-navy-300">Drives / Hires</span><span className="font-medium text-navy-900 dark:text-white">{c.drivesCount} drives · {c.placedCount} placed</span></div>
+                  {c.lastDate && <div className="flex justify-between"><span className="text-gray-500 dark:text-navy-300">Drive Date</span><span className="font-medium text-navy-900 dark:text-white">{c.lastDate}</span></div>}
+                </div>
+              </Card>
+            ))}
+          </div>
+        )
       )}
 
       {/* Create drive modal */}
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Placement Drive" size="xl"
-        footer={<><Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button><Button variant="ghost" onClick={() => handleCreate('draft')}>Save Draft</Button><Button variant="primary" onClick={() => handleCreate('published')}>Publish Drive</Button></>}
+        footer={<><Button variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button><Button variant="ghost" loading={submitting} onClick={() => void handleCreate('draft')}>Save Draft</Button><Button variant="primary" loading={submitting} onClick={() => void handleCreate('published')}>Publish Drive</Button></>}
       >
         <div className="grid md:grid-cols-2 gap-4">
           <Input label="Company Name" value={form.company} onChange={e => setForm({ ...form, company: e.target.value })} placeholder="e.g. InnovateX Technologies" />

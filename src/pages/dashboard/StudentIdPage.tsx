@@ -4,7 +4,8 @@ import {
   GraduationCap, Download, QrCode, ShieldCheck, AlertCircle, RefreshCw,
 } from 'lucide-react';
 import { db } from '@/lib/store';
-import { Card, Badge, Button, Avatar } from '@/components/ui';
+import { Card, Badge, Button, Avatar, EmptyState } from '@/components/ui';
+import { ConfirmDialog } from '@/components/ui/Toast';
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { formatDate } from '@/lib/crypto';
@@ -13,19 +14,42 @@ export function StudentIdPage() {
   const { user } = useAuth();
   const { show } = useToast();
   const student = db.getStudents().find(s => s.registerNo === user?.linkedStudentRegNo);
-  if (!student) return <div className="p-10 text-center text-gray-500">No student profile is linked to this account.</div>;
-  const [cardActive, setCardActive] = useState(student.cardActive);
+  const [cardActive, setCardActive] = useState(student?.cardActive ?? false);
+  const [cardToken, setCardToken] = useState(student?.cardToken ?? '');
+  const [busy, setBusy] = useState(false);
+  const [confirmDeactivate, setConfirmDeactivate] = useState(false);
 
-  if (!student) return null;
+  if (!student) return <Card className="p-10"><EmptyState icon={<QrCode className="w-6 h-6" />} title="Smart ID Unavailable" message="No student profile is linked to this account." /></Card>;
 
-  const handleReplace = () => {
-    const newToken = `SMARTID-${Date.now().toString(16).toUpperCase()}-${student.registerNo.slice(-6)}`;
-    db.updateStudent(student.registerNo, { cardToken: newToken, cardActive: true });
-    setCardActive(true);
-    show('success', 'New Smart ID card token generated. Old card is now invalid.');
+  const handleReplace = async () => {
+    setBusy(true);
+    try {
+      const updated = await db.replaceCard(student.registerNo);
+      setCardToken(updated.cardToken);
+      setCardActive(updated.cardActive);
+      show('success', 'New HMAC-signed Smart ID card token generated. Old card is now invalid.');
+    } catch (err: any) {
+      show('error', err?.message || 'Failed to replace Smart ID card.');
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const qrData = JSON.stringify({ token: student.cardToken, reg: student.registerNo, v: 1 });
+  const handleDeactivate = async () => {
+    setBusy(true);
+    try {
+      const updated = await db.deactivateCard(student.registerNo);
+      setCardActive(updated.cardActive);
+      show('warning', 'Smart ID deactivated.');
+    } catch (err: any) {
+      show('error', err?.message || 'Failed to deactivate Smart ID card.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeToken = cardToken || student.cardToken;
+  const qrData = JSON.stringify({ token: activeToken, reg: student.registerNo, v: 1 });
 
   return (
     <div className="space-y-6">
@@ -68,7 +92,7 @@ export function StudentIdPage() {
               </div>
               <div className="text-right">
                 <Badge variant={cardActive ? 'success' : 'error'}>{cardActive ? 'ACTIVE' : 'DEACTIVATED'}</Badge>
-                <p className="text-[10px] text-gray-400 mt-2">Token: {student.cardToken.slice(0, 16)}...</p>
+                <p className="text-[10px] text-gray-400 mt-2">Token: {activeToken.slice(0, 16)}...</p>
                 <p className="text-[10px] text-gray-400">Issued: {formatDate(new Date().toISOString())}</p>
               </div>
             </div>
@@ -89,17 +113,26 @@ export function StudentIdPage() {
             <h3 className="font-display font-bold text-navy-900 mb-3 flex items-center gap-2"><AlertCircle className="w-5 h-5 text-warning-500" /> Lost Your ID?</h3>
             <p className="text-sm text-gray-600 mb-4">If your Smart ID card is lost or stolen, you can deactivate it and generate a replacement. The old card immediately becomes invalid.</p>
             <p className="text-xs text-gray-400 mb-4">Your Register Number will NOT change. Only the card token is regenerated.</p>
-            <div className="flex gap-2">
+            <div className="flex gap-2 flex-wrap">
               {cardActive ? (
-                <Button variant="danger" size="sm" onClick={() => { db.updateStudent(student.registerNo, { cardActive: false }); setCardActive(false); show('warning', 'Smart ID deactivated.'); }}>Deactivate Card</Button>
+                <Button variant="danger" size="sm" loading={busy} onClick={() => setConfirmDeactivate(true)}>Deactivate Card</Button>
               ) : (
-                <Button variant="primary" size="sm" icon={<RefreshCw className="w-3.5 h-3.5" />} onClick={handleReplace}>Generate Replacement</Button>
+                <Button variant="primary" size="sm" loading={busy} icon={<RefreshCw className="w-3.5 h-3.5" />} onClick={handleReplace}>Generate Replacement</Button>
               )}
-              <Button variant="outline" size="sm" icon={<Download className="w-3.5 h-3.5" />} onClick={() => show('info', 'Download ID — demo feature.')}>Download ID</Button>
+              <Button variant="outline" size="sm" icon={<Download className="w-3.5 h-3.5" />} onClick={() => window.print()}>Print Smart ID</Button>
             </div>
           </Card>
         </div>
       </div>
+      <ConfirmDialog
+        open={confirmDeactivate}
+        onClose={() => setConfirmDeactivate(false)}
+        onConfirm={() => void handleDeactivate()}
+        title="Deactivate Smart ID Card?"
+        message={`Your current Smart ID token for ${student.registerNo} will immediately become invalid at all campus scanners until a replacement is issued.`}
+        confirmLabel="Deactivate Card"
+        danger
+      />
     </div>
   );
 }

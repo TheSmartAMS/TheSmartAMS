@@ -69,7 +69,7 @@ export function HomePage() {
             </p>
             <div className="flex flex-wrap gap-3">
               <Link to="/academics"><Button size="lg" variant="gold">Explore Platform</Button></Link>
-              <Link to="/login"><Button size="lg" variant="outline" className="border-navy-600 text-white hover:bg-navy-800">Institution Login</Button></Link>
+              <Link to="/login"><Button size="lg" variant="secondary" className="border border-navy-600 text-white hover:bg-navy-800">Institution Login</Button></Link>
             </div>
           </div>
         </div>

@@ -1,187 +1,242 @@
-import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Users, GraduationCap, Building2, BookOpen, Award, Calendar, DollarSign,
-  BedDouble, Bus, Briefcase, TrendingUp, Target, AlertCircle, CheckCircle2,
-  UserSearch, QrCode, FileClock, Package, Wrench, Bell, ArrowRight, Activity,
-  ClipboardList,
-  Search, X,
+  BedDouble, Bus, Briefcase, TrendingUp, AlertCircle, CheckCircle2,
+  UserSearch, QrCode, FileClock, Activity, ShieldCheck, Search, X, Clock,
 } from 'lucide-react';
-import { useAuth } from '@/context/AuthContext';
-import { db, staticData } from '@/lib/store';
-import { Avatar, Card, StatCard, Badge, SectionHeader, Button, Input, ProgressBar } from '@/components/ui';
+import { EXEC_ROLES, useAuth } from '@/context/AuthContext';
+import { db } from '@/lib/store';
+import { Avatar, Card, StatCard, Badge, SectionHeader, Button, Input, Select, ProgressBar, EmptyState, DashboardSkeleton } from '@/components/ui';
 import {
-  ChartCard, DepartmentStrengthChart, AttendanceTrendChart, GenderPieChart,
-  FeeCollectionChart, PlacementChart, HostelOccupancyChart, ResultsChart,
-  AdmissionsTrendChart,
+  ChartCard, DepartmentStrengthChart, AttendanceTrendChart, FeeCollectionChart,
+  HostelOccupancyChart, ResultsChart, DepartmentComparisonChart, CgpaDistributionChart,
 } from '@/components/charts';
-import { formatDateTime } from '@/lib/crypto';
-import { Link } from 'react-router-dom';
+
+function formatInrCompact(val: number): string {
+  if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)}Cr`;
+  if (val >= 100000) return `₹${(val / 100000).toFixed(1)}L`;
+  return `₹${val.toLocaleString('en-IN')}`;
+}
 
 export function DashboardPage() {
   const { user } = useAuth();
-  const students = db.getStudents();
-  const { DEPARTMENTS, FACULTY, HOSTELS, BUSES, EVENTS } = staticData;
-  const scanEvents = db.getScanEvents();
-  const auditLogs = db.getAuditLogs();
+  const [deptFilter, setDeptFilter] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const isExec = Boolean(user && EXEC_ROLES.includes(user.role));
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    setLoading(true);
+    setError('');
+    db.analytics.getDashboard(isExec && deptFilter ? deptFilter : undefined)
+      .then(res => { if (active) setData(res); })
+      .catch(err => { if (active) setError(err?.message || 'Unable to load live dashboard analytics.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [user, deptFilter, isExec, reloadTick]);
 
   if (!user) return null;
+  if (loading && !data) {
+    return <DashboardSkeleton />;
+  }
+  if (error || !data) {
+    return (
+      <Card className="p-8">
+        <EmptyState
+          icon={<AlertCircle className="w-6 h-6" />}
+          title="Dashboard Unavailable"
+          message={error || 'No dashboard data available.'}
+          action={<Button variant="primary" onClick={() => setReloadTick(t => t + 1)}>Retry</Button>}
+        />
+      </Card>
+    );
+  }
 
-  // Role-specific dashboards
-  if (user.role === 'student') return <StudentHome />;
-  if (user.role === 'parent') return <ParentHome />;
-  if (user.role === 'faculty') return <FacultyHome />;
-  if (user.role === 'librarian') return <LibrarianHome />;
-  if (user.role === 'hostel_warden') return <WardenHome />;
-  if (user.role === 'transport_manager') return <TransportHome />;
-  if (user.role === 'hr_placement') return <PlacementHome />;
+  if (user.role === 'student') return <StudentHome data={data} />;
+  if (user.role === 'parent') return <ParentHome data={data} />;
+  if (user.role === 'faculty' || user.role === 'class_advisor') return <FacultyHome data={data} />;
+  if (user.role === 'librarian') return <LibrarianHome data={data} />;
+  if (user.role === 'hostel_warden') return <WardenHome data={data} />;
+  if (user.role === 'transport_manager') return <TransportHome data={data} />;
+  if (['hr_placement', 'hr_manager', 'placement_coordinator'].includes(user.role)) return <PlacementHome data={data} />;
+  if (user.role === 'accountant') return <AccountantHome data={data} />;
+  if (user.role === 'security') return <SecurityHome data={data} />;
 
-  // Admin / Principal / Chairman / HOD shared analytics dashboard
-  const totalStudents = students.length;
-  const totalFaculty = FACULTY.length;
-  const avgAttendance = Math.round(students.reduce((a, s) => a + s.attendance, 0) / students.length);
-  const placedStudents = students.filter(s => s.placementStatus === 'placed').length;
-  const placementPct = Math.round((placedStudents / students.filter(s => s.year >= 3).length) * 100);
-  const arrearsStudents = students.filter(s => s.arrearCount > 0).length;
-  const passPct = Math.round(((students.length - arrearsStudents) / students.length) * 100);
+  return <ExecutiveAndHodHome data={data} isExec={isExec} deptFilter={deptFilter} setDeptFilter={setDeptFilter} />;
+}
 
-  const deptData = DEPARTMENTS.map(d => ({
-    name: d.code,
-    students: students.filter(s => s.departmentCode === d.code).length,
-    faculty: FACULTY.filter(f => f.departmentCode === d.code).length,
+function ExecutiveAndHodHome({
+  data,
+  isExec,
+  deptFilter,
+  setDeptFilter,
+}: {
+  data: any;
+  isExec: boolean;
+  deptFilter: string;
+  setDeptFilter: (val: string) => void;
+}) {
+  const { user } = useAuth();
+  const acad = data.academicSummary || {};
+  const att = data.attendanceSummary || {};
+  const fee = data.feeSummary || {};
+  const wl = data.workloadSummary || {};
+  const co = data.coSummary || {};
+
+  const deptStrength = (data.byDepartment || []).map((d: any) => ({
+    name: d.departmentCode,
+    students: d.studentCount,
+    faculty: d.facultyCount,
   }));
 
-  const attendanceData = [
-    { month: 'Jan', rate: 85 }, { month: 'Feb', rate: 87 }, { month: 'Mar', rate: 83 },
-    { month: 'Apr', rate: 88 }, { month: 'May', rate: 86 }, { month: 'Jun', rate: 84 },
-    { month: 'Jul', rate: 89 }, { month: 'Aug', rate: 87 },
-  ];
+  const feeChartData = (data.feeByDepartment || []).map((f: any) => ({
+    month: f.departmentCode,
+    collected: f.collected,
+    pending: f.pending,
+  }));
 
-  const genderData = [
-    { name: 'Male', value: students.filter(s => s.gender === 'Male').length },
-    { name: 'Female', value: students.filter(s => s.gender === 'Female').length },
-  ];
+  const attSessionTrend = (data.sessionTrend || [])
+    .filter((t: any) => t.presentRatePct !== null)
+    .map((t: any) => ({ month: t.date, rate: t.presentRatePct }));
 
-  const feeData = [
-    { month: 'Jan', collected: 4200000, pending: 800000 },
-    { month: 'Feb', collected: 3800000, pending: 1200000 },
-    { month: 'Mar', collected: 5100000, pending: 600000 },
-    { month: 'Apr', collected: 4500000, pending: 900000 },
-    { month: 'May', collected: 5200000, pending: 500000 },
-    { month: 'Jun', collected: 4800000, pending: 700000 },
-    { month: 'Jul', collected: 5500000, pending: 400000 },
-    { month: 'Aug', collected: 5800000, pending: 300000 },
-  ];
-
-  const placementData = [
-    { name: 'Placed', value: placedStudents },
-    { name: 'In Process', value: students.filter(s => s.placementStatus === 'in_process').length },
-    { name: 'Not Placed', value: students.filter(s => s.placementStatus === 'not_placed' && s.year >= 3).length },
-  ];
-
-  const hostelData = HOSTELS.map(h => ({ name: h.block, occupied: h.occupied, capacity: h.capacity - h.occupied }));
-
-  const admissionsData = [
-    { year: '2021', admissions: 1180 }, { year: '2022', admissions: 1250 },
-    { year: '2023', admissions: 1320 }, { year: '2024', admissions: 1400 },
-    { year: '2025', admissions: 1480 }, { year: '2026', admissions: 1520 },
-  ];
-
-  const totalFeeCollected = feeData.reduce((a, b) => a + b.collected, 0);
-  const totalFeePending = feeData.reduce((a, b) => a + b.pending, 0);
-  const hostelOccupancy = Math.round((HOSTELS.reduce((a, h) => a + h.occupied, 0) / HOSTELS.reduce((a, h) => a + h.capacity, 0)) * 100);
-
-  const recentScans = scanEvents.slice(0, 8);
+  const hostelOccupancyPct = (data.hostelBlocks || []).length
+    ? Math.round(
+        (data.hostelBlocks.reduce((a: number, b: any) => a + b.occupied, 0) /
+          Math.max(1, data.hostelBlocks.reduce((a: number, b: any) => a + b.occupied + b.capacity, 0))) *
+          100,
+      )
+    : 0;
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold text-navy-900">Welcome back, {user.name}</h1>
-          <p className="text-sm text-gray-500">Institution overview and analytics — {new Date().toLocaleDateString('en-IN', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}</p>
+          <h1 className="font-display text-2xl font-bold text-navy-900 dark:text-white">Welcome back, {user?.name}</h1>
+          <p className="text-sm text-gray-500 dark:text-navy-300">
+            Live database analytics · Scope: <span className="font-semibold text-navy-700 dark:text-navy-100">{data.departmentScope}</span> · Threshold: {data.attendanceThresholdPct}%
+          </p>
         </div>
-        <Badge variant="success"><Activity className="w-3 h-3" /> Live Demo Mode</Badge>
+        <div className="flex items-center gap-2 flex-wrap">
+          {isExec ? (
+            <Select value={deptFilter} onChange={e => setDeptFilter(e.target.value)} aria-label="Filter dashboard by department" className="w-48">
+              <option value="">All Departments</option>
+              {db.getDepartments().map(d => <option key={d.code} value={d.code}>{d.code} — {d.name}</option>)}
+            </Select>
+          ) : (
+            <Badge variant="info">Department Locked: {data.departmentScope}</Badge>
+          )}
+          <Badge variant="success"><Activity className="w-3 h-3" /> Live Database</Badge>
+        </div>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-        <StatCard icon={<Users className="w-5 h-5" />} label="Total Students" value={totalStudents} color="royal" />
-        <StatCard icon={<GraduationCap className="w-5 h-5" />} label="Faculty" value={totalFaculty} color="navy" />
-        <StatCard icon={<Building2 className="w-5 h-5" />} label="Departments" value={DEPARTMENTS.length} color="gold" />
-        <StatCard icon={<Calendar className="w-5 h-5" />} label="Avg Attendance" value={`${avgAttendance}%`} color="success" />
-        <StatCard icon={<Award className="w-5 h-5" />} label="Pass Percentage" value={`${passPct}%`} color="warning" />
-        <StatCard icon={<Briefcase className="w-5 h-5" />} label="Placement Rate" value={`${placementPct}%`} color="error" />
+      {/* Primary KPIs */}
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+        <StatCard icon={<Users className="w-5 h-5" />} label="Total Students" value={acad.totalStudents ?? 0} color="royal" />
+        <StatCard icon={<GraduationCap className="w-5 h-5" />} label="Faculty" value={data.facultyCount ?? 0} color="navy" />
+        <StatCard icon={<Building2 className="w-5 h-5" />} label="Departments" value={data.departmentsCount ?? 0} color="gold" />
+        <StatCard icon={<Calendar className="w-5 h-5" />} label="Avg Attendance" value={att.avgAttendancePct !== null && att.avgAttendancePct !== undefined ? `${att.avgAttendancePct}%` : 'N/A'} color="success" />
+        <StatCard icon={<Award className="w-5 h-5" />} label="Exam Pass %" value={acad.passPercentage !== null && acad.passPercentage !== undefined ? `${acad.passPercentage}%` : 'N/A'} color="warning" />
+        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Attendance Shortage" value={att.belowThresholdCount ?? 0} color="error" />
       </div>
 
+      {/* Secondary KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard icon={<DollarSign className="w-5 h-5" />} label="Fee Collected" value={`₹${(totalFeeCollected / 10000000).toFixed(1)}Cr`} color="success" />
-        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Fee Pending" value={`₹${(totalFeePending / 100000).toFixed(0)}L`} color="error" />
-        <StatCard icon={<BedDouble className="w-5 h-5" />} label="Hostel Occupancy" value={`${hostelOccupancy}%`} color="navy" />
-        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Students w/ Arrears" value={arrearsStudents} color="warning" />
+        <StatCard icon={<DollarSign className="w-5 h-5" />} label="Fee Collected" value={formatInrCompact(fee.totalCollected ?? 0)} color="success" />
+        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Fee Pending" value={formatInrCompact(fee.totalPending ?? 0)} color="error" />
+        <StatCard icon={<BedDouble className="w-5 h-5" />} label="Hostel Occupancy" value={`${hostelOccupancyPct}%`} color="navy" />
+        <StatCard icon={<Award className="w-5 h-5" />} label="Avg CO Attainment" value={co.avgFinalAttainmentPct !== null && co.avgFinalAttainmentPct !== undefined ? `${co.avgFinalAttainmentPct}%` : 'N/A'} color="royal" />
       </div>
 
-      {/* Charts */}
+      {/* Comparison & Academic Analytics */}
       <div className="grid lg:grid-cols-2 gap-5">
-        <ChartCard title="Department Strength" subtitle="Students and faculty per department">
-          <DepartmentStrengthChart data={deptData} />
+        <ChartCard title="Department Strength" subtitle="Actual student & faculty counts">
+          {deptStrength.length ? <DepartmentStrengthChart data={deptStrength} /> : <div className="h-full flex items-center justify-center text-sm text-gray-400">No department data</div>}
         </ChartCard>
-        <ChartCard title="Attendance Trend" subtitle="Monthly average attendance %">
-          <AttendanceTrendChart data={attendanceData} />
+        <ChartCard title="Department Attendance & Pass Comparison" subtitle="Computed from student & exam records">
+          {(data.byDepartment || []).length ? <DepartmentComparisonChart data={data.byDepartment} /> : <div className="h-full flex items-center justify-center text-sm text-gray-400">No department records</div>}
         </ChartCard>
       </div>
 
       <div className="grid lg:grid-cols-3 gap-5">
-        <ChartCard title="Gender Distribution" subtitle="Student demographics">
-          <GenderPieChart data={genderData} />
+        <ChartCard title="CGPA Distribution" subtitle="Student GPA bands">
+          <CgpaDistributionChart data={data.cgpaDistribution || []} />
         </ChartCard>
-        <ChartCard title="Placement Status" subtitle="Final year placement overview">
-          <PlacementChart data={placementData} />
+        <ChartCard title="Fee Collection by Department" subtitle="Collected vs pending (₹)">
+          {feeChartData.length ? <FeeCollectionChart data={feeChartData} /> : <div className="h-full flex items-center justify-center text-sm text-gray-400">No fee accounts</div>}
         </ChartCard>
-        <ChartCard title="Hostel Occupancy" subtitle="Block-wise occupancy">
-          <HostelOccupancyChart data={hostelData} />
+        <ChartCard title="Hostel Occupancy" subtitle="Live block-wise capacity">
+          {(data.hostelBlocks || []).length ? <HostelOccupancyChart data={data.hostelBlocks} /> : <div className="h-full flex items-center justify-center text-sm text-gray-400">No hostel blocks</div>}
         </ChartCard>
       </div>
 
       <div className="grid lg:grid-cols-2 gap-5">
-        <ChartCard title="Fee Collection" subtitle="Monthly collected vs pending (₹)">
-          <FeeCollectionChart data={feeData} />
+        <ChartCard title="Recorded Session Attendance Trend" subtitle={attSessionTrend.length ? 'Live attendance_sessions present rate' : 'No dated sessions logged yet'}>
+          {attSessionTrend.length ? (
+            <AttendanceTrendChart data={attSessionTrend} />
+          ) : (
+            <div className="h-full flex items-center justify-center text-sm text-gray-400">Log attendance sessions to populate dated trend chart.</div>
+          )}
         </ChartCard>
-        <ChartCard title="Admissions Trend" subtitle="Annual admissions over 6 years">
-          <AdmissionsTrendChart data={admissionsData} />
-        </ChartCard>
+        <Card className="p-5">
+          <SectionHeader
+            title={`Attendance Shortage Watchlist (< ${data.attendanceThresholdPct}%)`}
+            action={<Link to="/dashboard/reports"><Button size="sm" variant="ghost">Full Reports</Button></Link>}
+          />
+          <div className="space-y-2 max-h-60 overflow-y-auto">
+            {(data.shortageWatchlist || []).length === 0 ? (
+              <p className="text-sm text-gray-400 py-6 text-center">No students below {data.attendanceThresholdPct}% threshold.</p>
+            ) : data.shortageWatchlist.map((s: any) => (
+              <div key={s.registerNo} className="flex items-center justify-between py-2 border-b border-gray-50 dark:border-navy-800 last:border-0">
+                <div>
+                  <Link to={`/dashboard/student-360?reg=${s.registerNo}`} className="text-sm font-medium text-navy-900 dark:text-white hover:text-royal-600 dark:hover:text-royal-400">{s.name}</Link>
+                  <p className="text-xs text-gray-500 dark:text-navy-300">{s.registerNo} · {s.departmentCode} Sem {s.semester}-{s.section}</p>
+                </div>
+                <Badge variant={s.severity === 'CRITICAL' ? 'error' : 'warning'}>{s.attendancePct}%</Badge>
+              </div>
+            ))}
+          </div>
+        </Card>
       </div>
 
-      {/* Recent scans + Quick links */}
+      {/* Recent Scans + Quick Actions + Workload Summary */}
       <div className="grid lg:grid-cols-2 gap-5">
         <Card className="p-5">
           <SectionHeader title="Recent Smart Scans" action={<Link to="/dashboard/scanner"><Button size="sm" variant="ghost">Open Scanner</Button></Link>} />
           <div className="space-y-2">
-            {recentScans.map(s => (
-              <div key={s.id} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
+            {(data.recentScans || []).length === 0 ? (
+              <p className="text-sm text-gray-400 py-4 text-center">No scan events recorded.</p>
+            ) : data.recentScans.slice(0, 6).map((s: any) => (
+              <div key={s.id} className="flex items-center justify-between py-2 border-b border-gray-50 dark:border-navy-800 last:border-0">
                 <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-royal-50 flex items-center justify-center"><QrCode className="w-4 h-4 text-royal-600" /></div>
-                  <div><p className="text-sm font-medium text-navy-900">{s.studentName}</p><p className="text-xs text-gray-500">{s.module} · {s.action}</p></div>
+                  <div className="w-8 h-8 rounded-lg bg-royal-50 dark:bg-royal-950/60 flex items-center justify-center"><QrCode className="w-4 h-4 text-royal-600 dark:text-royal-400" /></div>
+                  <div><p className="text-sm font-medium text-navy-900 dark:text-white">{s.studentName}</p><p className="text-xs text-gray-500 dark:text-navy-300">{s.module} · {s.action}</p></div>
                 </div>
-                <div className="text-right"><Badge variant={s.status === 'success' ? 'success' : 'error'}>{s.status}</Badge><p className="text-xs text-gray-400 mt-1">{s.timestamp.split('T')[1]?.slice(0, 5)}</p></div>
+                <div className="text-right"><Badge variant={s.status === 'success' ? 'success' : 'error'}>{s.status}</Badge><p className="text-xs text-gray-400 dark:text-navy-400 mt-1">{s.timestamp.split('T')[1]?.slice(0, 5)}</p></div>
               </div>
             ))}
           </div>
         </Card>
         <Card className="p-5">
-          <SectionHeader title="Quick Actions" />
+          <SectionHeader title="Quick Actions" subtitle={`Faculty workload overloaded: ${wl.overloadedCount ?? 0}`} />
           <div className="grid grid-cols-2 gap-3">
             {[
               { label: 'Student 360°', icon: UserSearch, path: '/dashboard/student-360', color: 'bg-royal-50 text-royal-600' },
               { label: 'Smart Scanner', icon: QrCode, path: '/dashboard/scanner', color: 'bg-gold-50 text-gold-600' },
-              { label: 'Students', icon: Users, path: '/dashboard/students', color: 'bg-navy-100 text-navy-600' },
-              { label: 'Reports', icon: TrendingUp, path: '/dashboard/reports', color: 'bg-green-50 text-green-600' },
-              { label: 'Placement', icon: Briefcase, path: '/dashboard/placement', color: 'bg-amber-50 text-amber-600' },
+              { label: 'CO Attainment', icon: Award, path: '/dashboard/co-attainment', color: 'bg-navy-100 text-navy-600' },
+              { label: 'Reports & Export', icon: TrendingUp, path: '/dashboard/reports', color: 'bg-green-50 text-green-600' },
+              { label: 'Predictive ML', icon: Activity, path: '/dashboard/predictions', color: 'bg-amber-50 text-amber-600' },
               { label: 'Audit Logs', icon: FileClock, path: '/dashboard/audit', color: 'bg-red-50 text-red-600' },
             ].map(q => (
               <Link key={q.label} to={q.path}>
                 <Card hover className="p-4 flex items-center gap-3">
                   <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${q.color}`}><q.icon className="w-5 h-5" /></div>
-                  <span className="text-sm font-medium text-navy-900">{q.label}</span>
+                  <span className="text-sm font-medium text-navy-900 dark:text-white">{q.label}</span>
                 </Card>
               </Link>
             ))}
@@ -192,56 +247,57 @@ export function DashboardPage() {
   );
 }
 
-// Student home dashboard
-function StudentHome() {
+function StudentHome({ data }: { data: any }) {
   const { user } = useAuth();
-  const students = db.getStudents();
-  const student = students.find(s => s.registerNo === user?.linkedStudentRegNo);
+  const student = db.getStudents().find(s => s.registerNo === user?.linkedStudentRegNo);
   if (!student) return <div className="p-10 text-center text-gray-500">No student profile is linked to this account.</div>;
-  const scanEvents = db.getScanEvents().filter(e => e.studentRegNo === student.registerNo);
-  const notifications = db.getNotifications().filter(n =>
-    ['attendance', 'exam', 'fee', 'assignment'].includes(n.type) ||
-    n.message.toLowerCase().includes(student.registerNo.toLowerCase())
-  );
-  const todayScans = scanEvents.filter(e => e.timestamp.slice(0, 10) === new Date().toISOString().slice(0, 10));
 
+  const scanEvents = db.getScanEvents().filter(e => e.studentRegNo === student.registerNo);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayScans = scanEvents.filter(e => e.timestamp.slice(0, 10) === todayStr);
+  const notifications = db.getNotifications();
   const gpaData = student.semesterResults.map(r => ({ semester: `Sem ${r.semester}`, gpa: r.gpa }));
+  const ts = data.todayStatus || {};
+  const attSum = data.attendanceSummary || {};
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="font-display text-2xl font-bold text-navy-900">Hello, {student.name}</h1>
-          <p className="text-sm text-gray-500">{student.registerNo} · {student.departmentCode} · {student.semester === 1 ? 'I' : student.semester === 2 ? 'II' : student.semester === 3 ? 'III' : student.semester === 4 ? 'IV' : student.semester === 5 ? 'V' : student.semester === 6 ? 'VI' : student.semester === 7 ? 'VII' : 'VIII'} Semester</p>
+          <h1 className="font-display text-2xl font-bold text-navy-900 dark:text-white">Hello, {student.name}</h1>
+          <p className="text-sm text-gray-500 dark:text-navy-300">{student.registerNo} · {student.departmentCode} · Semester {student.semester}</p>
         </div>
-        <Link to="/dashboard/student-id"><Button variant="gold" icon={<QrCode className="w-4 h-4" />}>View Smart ID</Button></Link>
+        <div className="flex gap-2 flex-wrap">
+          <Link to="/dashboard/student-360"><Button variant="primary" icon={<UserSearch className="w-4 h-4" />}>Student 360°</Button></Link>
+          <Link to="/dashboard/student-id"><Button variant="gold" icon={<QrCode className="w-4 h-4" />}>View Smart ID</Button></Link>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard icon={<Award className="w-5 h-5" />} label="CGPA" value={student.cgpa} color="royal" />
-        <StatCard icon={<Calendar className="w-5 h-5" />} label="Attendance" value={`${student.attendance}%`} color={student.attendance >= 75 ? 'success' : 'error'} />
+        <StatCard icon={<Calendar className="w-5 h-5" />} label="Attendance" value={`${student.attendance}%`} color={student.attendance >= (data.thresholdPct ?? 75) ? 'success' : 'error'} />
         <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Arrears" value={student.arrearCount} color={student.arrearCount === 0 ? 'success' : 'error'} />
         <StatCard icon={<Briefcase className="w-5 h-5" />} label="Placement" value={student.placementStatus === 'placed' ? 'Placed' : student.placementStatus === 'in_process' ? 'In Process' : 'N/A'} color="gold" />
       </div>
 
       <div className="grid lg:grid-cols-3 gap-5">
         <Card className="p-5">
-          <SectionHeader title="Today's Status" />
+          <SectionHeader title="Live Account Summary" />
           <div className="space-y-3 text-sm">
-            <div className="flex justify-between"><span className="text-gray-500">Campus</span><Badge variant="success">Inside</Badge></div>
-            <div className="flex justify-between"><span className="text-gray-500">Classes Attended</span><span className="font-medium text-navy-900">5/6</span></div>
-            <div className="flex justify-between"><span className="text-gray-500">Bus</span><Badge variant="success">Completed</Badge></div>
-            <div className="flex justify-between"><span className="text-gray-500">Library</span><Badge variant="info">Visited</Badge></div>
-            <div className="flex justify-between"><span className="text-gray-500">Hostel</span><Badge variant="success">Checked In</Badge></div>
-            <div className="flex justify-between"><span className="text-gray-500">Mess</span><Badge variant="success">Dinner Done</Badge></div>
-            <div className="flex justify-between"><span className="text-gray-500">Last Scan</span><span className="font-medium text-navy-900">08:03 PM</span></div>
+            <div className="flex justify-between"><span className="text-gray-500 dark:text-navy-300">Scans Today</span><span className="font-medium text-navy-900 dark:text-white">{ts.scansTodayCount ?? 0}</span></div>
+            <div className="flex justify-between"><span className="text-gray-500 dark:text-navy-300">Session Attendance</span><span className="font-medium text-navy-900 dark:text-white">{attSum.sessionsRecorded ? `${attSum.sessionsPresent}/${attSum.sessionsRecorded} present` : 'No sessions logged'}</span></div>
+            <div className="flex justify-between"><span className="text-gray-500 dark:text-navy-300">Bus Route</span><Badge variant={ts.busAssigned ? 'info' : 'default'}>{ts.busAssigned || 'Day Scholar / None'}</Badge></div>
+            <div className="flex justify-between"><span className="text-gray-500 dark:text-navy-300">Hostel</span><Badge variant={ts.hostelBlock ? 'success' : 'default'}>{ts.hostelBlock || 'Non-Hosteller'}</Badge></div>
+            <div className="flex justify-between"><span className="text-gray-500 dark:text-navy-300">Library Visits Today</span><span className="font-medium text-navy-900 dark:text-white">{ts.libraryVisitsToday ?? 0}</span></div>
+            <div className="flex justify-between"><span className="text-gray-500 dark:text-navy-300">Books Currently Issued</span><span className="font-medium text-navy-900 dark:text-white">{ts.activeBookIssuesCount ?? 0}</span></div>
+            <div className="flex justify-between"><span className="text-gray-500 dark:text-navy-300">Last Smart Scan</span><span className="font-medium text-navy-900 dark:text-white">{ts.latestScan ? `${ts.latestScan.module} (${ts.latestScan.timestamp.slice(11, 16)})` : 'None recorded'}</span></div>
           </div>
         </Card>
 
         <Card className="p-5 lg:col-span-2">
-          <SectionHeader title="Academic Progress" subtitle="GPA across semesters" />
+          <SectionHeader title="Academic Progress" subtitle="GPA across recorded semesters" />
           <div style={{ width: '100%', height: 220 }}>
-            <ResultsChart data={gpaData} />
+            {gpaData.length ? <ResultsChart data={gpaData} /> : <div className="h-full flex items-center justify-center text-sm text-gray-400">No semester results recorded.</div>}
           </div>
         </Card>
       </div>
@@ -251,24 +307,26 @@ function StudentHome() {
           <SectionHeader title="Today's Scan History" action={<Link to="/dashboard/scan-history"><Button size="sm" variant="ghost">View All</Button></Link>} />
           <div className="space-y-2">
             {todayScans.length > 0 ? todayScans.map(s => (
-              <div key={s.id} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
+              <div key={s.id} className="flex items-center justify-between py-2 border-b border-gray-50 dark:border-navy-800 last:border-0">
                 <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-royal-50 flex items-center justify-center"><QrCode className="w-4 h-4 text-royal-600" /></div>
-                  <div><p className="text-sm font-medium text-navy-900">{s.module}</p><p className="text-xs text-gray-500">{s.action}</p></div>
+                  <div className="w-8 h-8 rounded-lg bg-royal-50 dark:bg-royal-950/60 flex items-center justify-center"><QrCode className="w-4 h-4 text-royal-600 dark:text-royal-400" /></div>
+                  <div><p className="text-sm font-medium text-navy-900 dark:text-white">{s.module}</p><p className="text-xs text-gray-500 dark:text-navy-300">{s.action}</p></div>
                 </div>
-                <span className="text-xs text-gray-500">{s.timestamp.split('T')[1]?.slice(0, 5)}</span>
+                <span className="text-xs text-gray-500 dark:text-navy-300">{s.timestamp.split('T')[1]?.slice(0, 5)}</span>
               </div>
-            )) : <p className="text-sm text-gray-400 py-4 text-center">No scans today.</p>}
+            )) : <p className="text-sm text-gray-400 dark:text-navy-400 py-4 text-center">No scans today.</p>}
           </div>
         </Card>
 
         <Card className="p-5">
-          <SectionHeader title="Notifications" />
+          <SectionHeader title="Notifications" action={<Link to="/dashboard/notifications"><Button size="sm" variant="ghost">View All</Button></Link>} />
           <div className="space-y-2">
-            {notifications.slice(0, 4).map(n => (
-              <div key={n.id} className={`p-3 rounded-xl ${!n.read ? 'bg-royal-50/30' : ''}`}>
-                <p className="text-sm font-medium text-navy-900">{n.title}</p>
-                <p className="text-xs text-gray-500 mt-0.5">{n.message}</p>
+            {notifications.length === 0 ? (
+              <p className="text-sm text-gray-400 py-4 text-center">No notifications.</p>
+            ) : notifications.slice(0, 4).map(n => (
+              <div key={n.id} className={`p-3 rounded-xl ${!n.read ? 'bg-royal-50/30 dark:bg-royal-950/30' : ''}`}>
+                <p className="text-sm font-medium text-navy-900 dark:text-white">{n.title}</p>
+                <p className="text-xs text-gray-500 dark:text-navy-300 mt-0.5">{n.message}</p>
               </div>
             ))}
           </div>
@@ -291,107 +349,71 @@ function StudentHome() {
   );
 }
 
-// Parent home
-function ParentHome() {
+function ParentHome({ data }: { data: any }) {
   const { user } = useAuth();
   const linkedRegNo = user?.linkedStudentRegNo;
   const linkedStudent = db.getStudents().find(s => s.registerNo === linkedRegNo);
-  const [registrationNumber, setRegistrationNumber] = useState('');
+  const [registrationNumber, setRegistrationNumber] = useState(linkedRegNo || '');
   const [student, setStudent] = useState(linkedStudent ?? null);
   const [searchError, setSearchError] = useState('');
-  const [searching, setSearching] = useState(false);
 
   const searchStudent = () => {
-    const requestedRegNo = registrationNumber.trim();
-    setStudent(null);
+    const requestedRegNo = registrationNumber.trim().toUpperCase();
     setSearchError('');
-
     if (!linkedRegNo) {
       setSearchError('No student account is linked to this parent account.');
+      setStudent(null);
       return;
     }
     if (!requestedRegNo) {
       setSearchError('Please enter a student registration number.');
       return;
     }
-
-    setSearching(true);
-    window.setTimeout(() => {
-      if (requestedRegNo !== linkedRegNo) {
-        setSearchError('Access denied. Enter only the registration number linked to your parent account.');
-      } else {
-        const matchedStudent = db.getStudents().find(s => s.registerNo === requestedRegNo);
-        if (!matchedStudent) {
-          setSearchError('Student record not found for this registration number.');
-        } else {
-          setStudent(matchedStudent);
-        }
-      }
-      setSearching(false);
-    }, 350);
-  };
-
-  const clearSearch = () => {
-    setRegistrationNumber('');
-    setStudent(null);
-    setSearchError('');
+    if (requestedRegNo !== linkedRegNo.toUpperCase()) {
+      setSearchError('Access denied. Enter only the registration number linked to your parent account.');
+      setStudent(null);
+      return;
+    }
+    setStudent(db.getStudents().find(s => s.registerNo === linkedRegNo) ?? null);
   };
 
   const latestResult = student?.semesterResults[student.semesterResults.length - 1];
-  const workingDays = 120;
-  const daysPresent = student ? Math.round(workingDays * student.attendance / 100) : 0;
-  const daysAbsent = Math.max(workingDays - daysPresent, 0);
-  const totalFees = 110000;
-  const paidFees = Math.round(totalFees * 0.85);
-  const pendingFees = totalFees - paidFees;
+  const feeSummary = data.feeSummary;
+  const attSum = data.attendanceSummary || {};
   const leaveRecords = student ? db.getLeaveRequests().filter(record => record.requesterRegNo === student.registerNo) : [];
-  const subjectAttendance = latestResult?.subjects.map((subject, index) => ({
-    subject: subject.name,
-    percentage: Math.max(0, Math.min(100, (student?.attendance ?? 0) + ((index % 3) - 1) * 3)),
-  })) ?? [];
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="font-display text-2xl font-bold text-navy-900">Parent Portal</h1>
-        <p className="text-sm text-gray-500">Search the student account linked to your authenticated parent profile.</p>
+        <h1 className="font-display text-2xl font-bold text-navy-900 dark:text-white">Parent Portal</h1>
+        <p className="text-sm text-gray-500 dark:text-navy-300">Live student progress strictly scoped to your linked ward.</p>
       </div>
 
       <Card className="p-5">
-        <SectionHeader title="Student Details Search" subtitle="Enter the exact registration number linked to this account." />
-        <form
-          className="flex flex-col md:flex-row md:items-end gap-3"
-          onSubmit={event => {
-            event.preventDefault();
-            searchStudent();
-          }}
-        >
+        <SectionHeader title="Ward Lookup" subtitle="Enter the exact registration number linked to this account." />
+        <form className="flex flex-col md:flex-row md:items-end gap-3" onSubmit={e => { e.preventDefault(); searchStudent(); }}>
           <Input
             label="Student Registration Number"
             value={registrationNumber}
-            onChange={event => setRegistrationNumber(event.target.value)}
+            onChange={e => setRegistrationNumber(e.target.value)}
             placeholder="e.g. TSAMS23CSE001"
             className="flex-1"
             error={searchError}
           />
           <div className="flex gap-2">
-            <Button type="submit" variant="primary" icon={<Search className="w-4 h-4" />} loading={searching}>Search</Button>
-            <Button type="button" variant="outline" icon={<X className="w-4 h-4" />} onClick={clearSearch}>Clear</Button>
+            <Button type="submit" variant="primary" icon={<Search className="w-4 h-4" />}>Search</Button>
+            <Button type="button" variant="outline" icon={<X className="w-4 h-4" />} onClick={() => { setRegistrationNumber(''); setStudent(null); setSearchError(''); }}>Clear</Button>
           </div>
         </form>
       </Card>
 
-      {searching && <div className="flex items-center justify-center gap-2 rounded-xl bg-white border border-gray-100 p-4 text-sm text-gray-500"><Activity className="w-4 h-4 animate-pulse" /> Searching student records...</div>}
-
-      {!student && !searching && !searchError && (
+      {!student ? (
         <Card className="p-8 text-center">
-          <UserSearch className="w-10 h-10 mx-auto text-gray-300 mb-3" />
-          <p className="font-medium text-navy-900">No student selected</p>
-          <p className="text-sm text-gray-500 mt-1">Enter the linked registration number to view student details.</p>
+          <UserSearch className="w-10 h-10 mx-auto text-gray-300 dark:text-navy-600 mb-3" />
+          <p className="font-medium text-navy-900 dark:text-white">No student selected</p>
+          <p className="text-sm text-gray-500 dark:text-navy-300 mt-1">Enter your linked registration number to inspect records.</p>
         </Card>
-      )}
-
-      {!student || searching ? null : (
+      ) : (
         <>
           <Card className="p-5">
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-5">
@@ -401,152 +423,136 @@ function ParentHome() {
                   ['Student Name', student.name], ['Registration Number', student.registerNo],
                   ['Department', student.departmentName], ['Year', student.year],
                   ['Semester', student.semester], ['Section', student.section],
-                  ['Date of Birth', student.dob], ['Email', student.email],
-                  ['Phone Number', student.phone],
+                  ['Email', student.email], ['Phone', student.phone],
                 ].map(([label, value]) => (
-                  <div key={label}><p className="text-xs text-gray-400">{label}</p><p className="text-sm font-medium text-navy-900 break-words">{value}</p></div>
+                  <div key={label}><p className="text-xs text-gray-400 dark:text-navy-400">{label}</p><p className="text-sm font-medium text-navy-900 dark:text-white break-words">{value}</p></div>
                 ))}
               </div>
             </div>
           </Card>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard icon={<Award className="w-5 h-5" />} label="CGPA" value={student.cgpa} color="royal" />
-        <StatCard icon={<Calendar className="w-5 h-5" />} label="Attendance" value={`${student.attendance}%`} color={student.attendance >= 75 ? 'success' : 'error'} />
-        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Arrears" value={student.arrearCount} color={student.arrearCount === 0 ? 'success' : 'error'} />
-        <StatCard icon={<DollarSign className="w-5 h-5" />} label="Fee Pending" value={`₹${pendingFees.toLocaleString('en-IN')}`} color={pendingFees === 0 ? 'success' : 'warning'} />
-      </div>
-
-      <div className="grid lg:grid-cols-2 gap-5">
-        <Card className="p-5">
-          <SectionHeader title="Academic Details" subtitle="Latest semester subject results" />
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr className="border-b border-gray-100 text-left"><th className="py-2">Subject</th><th className="py-2">Internal</th><th className="py-2">External</th><th className="py-2">Total</th><th className="py-2">Grade</th></tr></thead>
-              <tbody>
-                {latestResult?.subjects.map(subject => (
-                  <tr key={subject.code} className="border-b border-gray-50">
-                    <td className="py-3 pr-3"><p className="font-medium text-navy-900">{subject.name}</p><p className="text-xs text-gray-400">{subject.code}</p></td>
-                    <td>{subject.internal}</td><td>{subject.external}</td><td>{subject.total}</td><td><Badge variant={subject.result === 'PASS' ? 'success' : 'error'}>{subject.grade}</Badge></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <StatCard icon={<Award className="w-5 h-5" />} label="CGPA" value={student.cgpa} color="royal" />
+            <StatCard icon={<Calendar className="w-5 h-5" />} label="Attendance" value={`${student.attendance}%`} color={student.attendance >= (data.thresholdPct ?? 75) ? 'success' : 'error'} />
+            <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Arrears" value={student.arrearCount} color={student.arrearCount === 0 ? 'success' : 'error'} />
+            <StatCard icon={<DollarSign className="w-5 h-5" />} label="Fee Pending" value={feeSummary ? formatInrCompact(feeSummary.pendingAmount) : 'No records'} color={feeSummary?.pendingAmount === 0 ? 'success' : 'warning'} />
           </div>
-          <div className="mt-4 flex items-center justify-between"><span className="text-sm text-gray-500">Academic Performance</span><Badge variant={latestResult?.result === 'PASS' ? 'success' : 'error'}>{latestResult?.result ?? 'Unavailable'}</Badge></div>
-        </Card>
 
-        <Card className="p-5">
-          <SectionHeader title="Attendance Details" />
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            {[
-              ['Working Days', workingDays], ['Present', daysPresent], ['Absent', daysAbsent], ['Percentage', `${student.attendance}%`],
-            ].map(([label, value]) => (
-              <div key={String(label)} className="rounded-xl bg-gray-50 p-3"><p className="text-xs text-gray-500">{label}</p><p className="font-bold text-navy-900 mt-1">{value}</p></div>
-            ))}
-      </div>
-          <div className="mt-4 space-y-3">
-            {subjectAttendance.map(item => (
-              <div key={item.subject}><div className="flex justify-between text-xs mb-1"><span className="text-gray-600">{item.subject}</span><span className="font-medium text-navy-900">{item.percentage}%</span></div><ProgressBar value={item.percentage} /></div>
-            ))}
-          </div>
-        </Card>
-      </div>
+          <div className="grid lg:grid-cols-2 gap-5">
+            <Card className="p-5">
+              <SectionHeader title="Academic Details" subtitle="Latest semester examination results" />
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead><tr className="border-b border-gray-100 dark:border-navy-800 text-left"><th className="py-2">Subject</th><th className="py-2">Internal</th><th className="py-2">External</th><th className="py-2">Total</th><th className="py-2">Grade</th></tr></thead>
+                  <tbody>
+                    {latestResult?.subjects.map(subject => (
+                      <tr key={subject.code} className="border-b border-gray-50 dark:border-navy-800">
+                        <td className="py-3 pr-3"><p className="font-medium text-navy-900 dark:text-white">{subject.name}</p><p className="text-xs text-gray-400 dark:text-navy-400">{subject.code}</p></td>
+                        <td>{subject.internal}</td><td>{subject.external}</td><td>{subject.total}</td><td><Badge variant={subject.result === 'PASS' ? 'success' : 'error'}>{subject.grade}</Badge></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
 
-      <Card className="p-5">
-        <SectionHeader title="Fees & Semester Progress" />
-        <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {[
-            ['Total Fees', `₹${totalFees.toLocaleString('en-IN')}`], ['Paid Amount', `₹${paidFees.toLocaleString('en-IN')}`],
-            ['Pending Amount', `₹${pendingFees.toLocaleString('en-IN')}`], ['Payment Status', pendingFees === 0 ? 'Paid' : 'Partially Paid'], ['CGPA', student.cgpa],
-          ].map(([label, value]) => (
-            <div key={String(label)} className="rounded-xl border border-gray-100 p-3"><p className="text-xs text-gray-500">{label}</p><p className="font-bold text-navy-900 mt-1">{value}</p></div>
-          ))}
-        </div>
-      </Card>
+            <Card className="p-5">
+              <SectionHeader title="Recorded Session Attendance" subtitle="Actual AttendanceRecord rows" />
+              <div className="grid grid-cols-3 gap-3 mb-4">
+                <div className="rounded-xl bg-gray-50 dark:bg-navy-800 p-3"><p className="text-xs text-gray-500 dark:text-navy-300">Sessions</p><p className="font-bold text-navy-900 dark:text-white mt-1">{attSum.sessionsRecorded ?? 0}</p></div>
+                <div className="rounded-xl bg-gray-50 dark:bg-navy-800 p-3"><p className="text-xs text-gray-500 dark:text-navy-300">Present</p><p className="font-bold text-navy-900 dark:text-white mt-1">{attSum.sessionsPresent ?? 0}</p></div>
+                <div className="rounded-xl bg-gray-50 dark:bg-navy-800 p-3"><p className="text-xs text-gray-500 dark:text-navy-300">Overall %</p><p className="font-bold text-navy-900 dark:text-white mt-1">{student.attendance}%</p></div>
+              </div>
+              {(attSum.bySubject || []).length === 0 ? (
+                <p className="text-sm text-gray-400 dark:text-navy-400 py-4 text-center">No individual attendance sessions recorded yet.</p>
+              ) : (
+                <div className="space-y-3">
+                  {attSum.bySubject.map((item: any) => (
+                    <div key={item.subjectCode}>
+                      <div className="flex justify-between text-xs mb-1"><span className="text-gray-600 dark:text-navy-300">{item.subjectCode} ({item.present}/{item.total})</span><span className="font-medium text-navy-900 dark:text-white">{item.pct}%</span></div>
+                      <ProgressBar value={item.pct} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          </div>
 
-      <div className="grid lg:grid-cols-2 gap-5">
-        <Card className="p-5">
-          <SectionHeader title="Examinations & Assignments" />
-          <div className="space-y-3 text-sm">
-            <div className="flex items-center justify-between"><span className="text-gray-500">Assignment Status</span><Badge variant={student.arrearCount === 0 ? 'success' : 'warning'}>{student.arrearCount === 0 ? 'On Track' : 'Review Required'}</Badge></div>
-            <div className="flex items-center justify-between"><span className="text-gray-500">Semester</span><span className="font-medium text-navy-900">{student.semester}</span></div>
-            <div className="flex items-center justify-between"><span className="text-gray-500">Semester Result</span><Badge variant={latestResult?.result === 'PASS' ? 'success' : 'error'}>{latestResult?.result ?? 'Unavailable'}</Badge></div>
-            {latestResult?.subjects.map(subject => <div key={subject.code} className="flex justify-between border-t border-gray-50 pt-2"><span>{subject.code} - {subject.name}</span><span className="text-gray-500">{subject.total}/100</span></div>)}
+          <div className="grid lg:grid-cols-2 gap-5">
+            <Card className="p-5">
+              <SectionHeader title="Fee Account Summary" />
+              {feeSummary ? (
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="rounded-xl border border-gray-100 dark:border-navy-800 p-3"><p className="text-xs text-gray-500 dark:text-navy-300">Billed</p><p className="font-bold text-navy-900 dark:text-white mt-1">₹{feeSummary.totalBilled.toLocaleString('en-IN')}</p></div>
+                  <div className="rounded-xl border border-gray-100 dark:border-navy-800 p-3"><p className="text-xs text-gray-500 dark:text-navy-300">Paid</p><p className="font-bold text-success-600 dark:text-green-400 mt-1">₹{feeSummary.totalPaid.toLocaleString('en-IN')}</p></div>
+                  <div className="rounded-xl border border-gray-100 dark:border-navy-800 p-3"><p className="text-xs text-gray-500 dark:text-navy-300">Pending</p><p className="font-bold text-error-600 dark:text-red-400 mt-1">₹{feeSummary.pendingAmount.toLocaleString('en-IN')}</p></div>
+                </div>
+              ) : (
+                <p className="text-sm text-gray-400 dark:text-navy-400">No fee account records found.</p>
+              )}
+            </Card>
+            <Card className="p-5">
+              <SectionHeader title="Leave Records" />
+              {leaveRecords.length === 0 ? (
+                <p className="text-sm text-gray-500 dark:text-navy-300 py-4">No leave records available.</p>
+              ) : leaveRecords.map(record => (
+                <div key={record.id} className="flex items-start justify-between gap-3 py-2 border-b border-gray-50 dark:border-navy-800 last:border-0">
+                  <div><p className="text-sm font-medium text-navy-900 dark:text-white">{record.reason}</p><p className="text-xs text-gray-500 dark:text-navy-300">{record.from} to {record.to}</p></div>
+                  <Badge variant={record.status === 'approved' ? 'success' : record.status === 'rejected' ? 'error' : 'warning'}>{record.status}</Badge>
+                </div>
+              ))}
+            </Card>
           </div>
-        </Card>
-        <Card className="p-5">
-          <SectionHeader title="Leave Records" />
-          {leaveRecords.length === 0 ? (
-            <p className="text-sm text-gray-500 py-4">No leave records available.</p>
-          ) : leaveRecords.map(record => (
-            <div key={record.id} className="flex items-start justify-between gap-3 py-3 border-b border-gray-50 last:border-0">
-              <div><p className="text-sm font-medium text-navy-900">{record.reason}</p><p className="text-xs text-gray-500">{record.from} to {record.to}</p></div>
-              <Badge variant={record.status === 'approved' ? 'success' : record.status === 'rejected' ? 'error' : 'warning'}>{record.status}</Badge>
-            </div>
-          ))}
-        </Card>
-      </div>
-
-      <Card className="p-5">
-        <SectionHeader title="Achievements & Faculty Remarks" />
-        <div className="grid md:grid-cols-2 gap-5">
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase mb-2">Achievements</p>
-            {student.achievements.length === 0 ? <p className="text-sm text-gray-500">No achievements recorded.</p> : student.achievements.map(item => (
-              <div key={`${item.title}-${item.date}`} className="rounded-xl bg-gray-50 p-3 mb-2"><p className="text-sm font-medium text-navy-900">{item.title}</p><p className="text-xs text-gray-500">{item.date} · {item.description}</p></div>
-            ))}
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-gray-500 uppercase mb-2">Faculty Remarks</p>
-            <p className="text-sm text-gray-500">No faculty remarks are available in the existing student record.</p>
-          </div>
-        </div>
-      </Card>
         </>
       )}
     </div>
   );
 }
 
-// Faculty home
-function FacultyHome() {
+function FacultyHome({ data }: { data: any }) {
   const { user } = useAuth();
-  const students = db.getStudents().filter(s => s.departmentCode === user?.departmentCode || true).slice(0, 5);
+  const sum = data.summary || {};
+  const att = data.attendanceSummary || {};
+  const acad = data.academicSummary || {};
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-bold text-navy-900">Faculty Dashboard — {user?.name}</h1>
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-navy-900 dark:text-white">Faculty Dashboard — {user?.name}</h1>
+          <p className="text-sm text-gray-500 dark:text-navy-300">Department Scope: {data.departmentScope} · {data.todayWeekday}</p>
+        </div>
+        <Badge variant="info">Department: {data.departmentScope}</Badge>
+      </div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard icon={<Users className="w-5 h-5" />} label="My Students" value={db.getStudents().filter(s => s.departmentCode === user?.departmentCode).length} color="royal" />
-        <StatCard icon={<BookOpen className="w-5 h-5" />} label="My Subjects" value={staticData.SUBJECTS.filter(s => s.departmentCode === user?.departmentCode).length} color="navy" />
-        <StatCard icon={<Calendar className="w-5 h-5" />} label="Classes Today" value={4} color="gold" />
-        <StatCard icon={<ClipboardList className="w-5 h-5" />} label="Pending Assignments" value={3} color="warning" />
+        <StatCard icon={<Users className="w-5 h-5" />} label="Dept Students" value={sum.departmentStudents ?? 0} color="royal" />
+        <StatCard icon={<BookOpen className="w-5 h-5" />} label="Dept Subjects" value={sum.departmentSubjects ?? 0} color="navy" />
+        <StatCard icon={<Calendar className="w-5 h-5" />} label="Today's Classes" value={sum.todaysClassesCount ?? 0} color="gold" />
+        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Shortage Alerts" value={att.belowThresholdCount ?? 0} color="error" />
       </div>
       <div className="grid lg:grid-cols-2 gap-5">
         <Card className="p-5">
-          <SectionHeader title="Today's Timetable" />
+          <SectionHeader title="Scheduled Timetable Slots" subtitle={`Avg Dept CGPA: ${acad.avgCgpa ?? 'N/A'}`} action={<Link to="/dashboard/timetable"><Button size="sm" variant="ghost">Full Timetable</Button></Link>} />
           <div className="space-y-2">
-            {[
-              { period: '1', time: '09:00-09:50', subject: 'CS703 - AI', room: '301', section: 'CSE-A' },
-              { period: '2', time: '09:50-10:40', subject: 'CS703 - AI', room: '301', section: 'CSE-A' },
-              { period: '4', time: '11:30-12:20', subject: 'CS803 - ML', room: 'Lab-1', section: 'CSE-A' },
-              { period: '6', time: '02:00-02:50', subject: 'CS801 - Cloud', room: '205', section: 'CSE-B' },
-            ].map(t => (
-              <div key={t.period} className="flex items-center gap-3 p-3 rounded-xl bg-gray-50">
-                <div className="w-10 h-10 rounded-lg bg-royal-100 text-royal-700 font-bold flex items-center justify-center">P{t.period}</div>
-                <div className="flex-1"><p className="text-sm font-medium text-navy-900">{t.subject}</p><p className="text-xs text-gray-500">{t.section} · Room {t.room}</p></div>
-                <span className="text-xs text-gray-500">{t.time}</span>
+            {(data.todaysTimetable || []).length === 0 ? (
+              <p className="text-sm text-gray-400 py-4 text-center">No timetable slots assigned yet.</p>
+            ) : data.todaysTimetable.map((t: any, i: number) => (
+              <div key={i} className="flex items-center gap-3 p-3 rounded-xl bg-gray-50 dark:bg-navy-800">
+                <div className="w-10 h-10 rounded-lg bg-royal-100 dark:bg-royal-950/80 text-royal-700 dark:text-royal-300 font-bold flex items-center justify-center">P{t.period}</div>
+                <div className="flex-1"><p className="text-sm font-medium text-navy-900 dark:text-white">{t.subjectCode} - {t.subject}</p><p className="text-xs text-gray-500 dark:text-navy-300">{t.day} · {t.section} · Room {t.room}</p></div>
+                <span className="text-xs text-gray-500 dark:text-navy-300">{t.time}</span>
               </div>
             ))}
           </div>
         </Card>
         <Card className="p-5">
-          <SectionHeader title="My Students" action={<Link to="/dashboard/attendance"><Button size="sm" variant="primary">Start Attendance</Button></Link>} />
+          <SectionHeader title="Attendance Shortage Students" action={<Link to="/dashboard/attendance"><Button size="sm" variant="primary">Mark Attendance</Button></Link>} />
           <div className="space-y-2">
-            {students.map(s => (
-              <div key={s.registerNo} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
-                <div><p className="text-sm font-medium text-navy-900">{s.name}</p><p className="text-xs text-gray-500">{s.registerNo}</p></div>
-                <Badge variant={s.attendance >= 75 ? 'success' : 'error'}>{s.attendance}%</Badge>
+            {(data.shortageWatchlist || []).length === 0 ? (
+              <p className="text-sm text-gray-400 dark:text-navy-400 py-4 text-center">No attendance shortages in {data.departmentScope}.</p>
+            ) : data.shortageWatchlist.map((s: any) => (
+              <div key={s.registerNo} className="flex items-center justify-between py-2 border-b border-gray-50 dark:border-navy-800 last:border-0">
+                <div><p className="text-sm font-medium text-navy-900 dark:text-white">{s.name}</p><p className="text-xs text-gray-500 dark:text-navy-300">{s.registerNo} · Sem {s.semester}-{s.section}</p></div>
+                <Badge variant={s.severity === 'CRITICAL' ? 'error' : 'warning'}>{s.attendancePct}%</Badge>
               </div>
             ))}
           </div>
@@ -556,26 +562,25 @@ function FacultyHome() {
   );
 }
 
-// Librarian home
-function LibrarianHome() {
+function LibrarianHome({ data }: { data: any }) {
+  const sum = data.summary || {};
   const issues = db.getBookIssues();
-  const activeIssues = issues.filter(i => i.status === 'issued');
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-bold text-navy-900">Library Dashboard</h1>
+      <h1 className="font-display text-2xl font-bold text-navy-900 dark:text-white">Library Dashboard</h1>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard icon={<BookOpen className="w-5 h-5" />} label="Total Books" value={staticData.BOOKS.length} color="royal" />
-        <StatCard icon={<BookOpen className="w-5 h-5" />} label="Books Issued" value={activeIssues.length} color="warning" />
-        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Overdue" value={issues.filter(i => i.status === 'overdue').length} color="error" />
-        <StatCard icon={<Users className="w-5 h-5" />} label="Today's Visits" value={db.getLibraryVisits().length} color="success" />
+        <StatCard icon={<BookOpen className="w-5 h-5" />} label="Catalog Titles" value={sum.totalBooks ?? 0} color="royal" />
+        <StatCard icon={<BookOpen className="w-5 h-5" />} label="Currently Issued" value={sum.activeIssued ?? 0} color="warning" />
+        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Overdue" value={sum.overdueCount ?? 0} color="error" />
+        <StatCard icon={<Users className="w-5 h-5" />} label="Visits Today" value={sum.visitsToday ?? 0} color="success" />
       </div>
       <Card className="p-5">
         <SectionHeader title="Recent Issues" action={<Link to="/dashboard/library"><Button size="sm" variant="ghost">Manage Library</Button></Link>} />
         <div className="space-y-2">
-          {issues.slice(0, 5).map(i => (
-            <div key={i.id} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
-              <div><p className="text-sm font-medium text-navy-900">{i.bookTitle}</p><p className="text-xs text-gray-500">{i.studentName} · {i.studentRegNo}</p></div>
-              <div className="flex items-center gap-2"><Badge variant={i.status === 'returned' ? 'success' : i.status === 'overdue' ? 'error' : 'warning'}>{i.status}</Badge></div>
+          {issues.slice(0, 6).map(i => (
+            <div key={i.id} className="flex items-center justify-between py-2 border-b border-gray-50 dark:border-navy-800 last:border-0">
+              <div><p className="text-sm font-medium text-navy-900 dark:text-white">{i.bookTitle}</p><p className="text-xs text-gray-500 dark:text-navy-300">{i.studentName} · {i.studentRegNo}</p></div>
+              <Badge variant={i.status === 'returned' ? 'success' : i.status === 'overdue' ? 'error' : 'warning'}>{i.status}</Badge>
             </div>
           ))}
         </div>
@@ -584,25 +589,23 @@ function LibrarianHome() {
   );
 }
 
-// Warden home
-function WardenHome() {
-  const students = db.getStudents().filter(s => s.hostelBlock);
-  const inside = students.length;
+function WardenHome({ data }: { data: any }) {
+  const sum = data.summary || {};
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-bold text-navy-900">Hostel Dashboard</h1>
+      <h1 className="font-display text-2xl font-bold text-navy-900 dark:text-white">Hostel Dashboard</h1>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard icon={<BedDouble className="w-5 h-5" />} label="Hostel Students" value={inside} color="royal" />
-        <StatCard icon={<CheckCircle2 className="w-5 h-5" />} label="Inside" value={Math.round(inside * 0.85)} color="success" />
-        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Outside" value={Math.round(inside * 0.15)} color="warning" />
-        <StatCard icon={<Calendar className="w-5 h-5" />} label="On Leave" value={3} color="navy" />
+        <StatCard icon={<BedDouble className="w-5 h-5" />} label="Hostel Residents" value={sum.hostelStudents ?? 0} color="royal" />
+        <StatCard icon={<Users className="w-5 h-5" />} label="Blocks Occupied" value={`${sum.totalOccupied ?? 0}/${sum.totalCapacity ?? 0}`} color="navy" />
+        <StatCard icon={<CheckCircle2 className="w-5 h-5" />} label="Hostel Scans Today" value={sum.todayCheckins ?? 0} color="success" />
+        <StatCard icon={<Calendar className="w-5 h-5" />} label="Approved Leaves" value={sum.approvedStudentLeaves ?? 0} color="warning" />
       </div>
       <Card className="p-5">
         <SectionHeader title="Hostel Blocks" action={<Link to="/dashboard/hostel"><Button size="sm" variant="ghost">Manage Hostel</Button></Link>} />
         <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {staticData.HOSTELS.map(h => (
+          {(data.blocks || []).map((h: any) => (
             <Card key={h.block} className="p-4">
-              <div className="flex justify-between mb-2"><p className="font-bold text-navy-900 text-sm">{h.block}</p><Badge variant={h.type === 'Boys' ? 'navy' : 'error'}>{h.type}</Badge></div>
+              <div className="flex justify-between mb-2"><p className="font-bold text-navy-900 dark:text-white text-sm">{h.block}</p><Badge variant={h.type === 'Boys' ? 'navy' : 'gold'}>{h.type}</Badge></div>
               <ProgressBar value={h.occupied} max={h.capacity} color="royal" label={`${h.occupied}/${h.capacity}`} />
             </Card>
           ))}
@@ -612,27 +615,27 @@ function WardenHome() {
   );
 }
 
-// Transport home
-function TransportHome() {
+function TransportHome({ data }: { data: any }) {
+  const sum = data.summary || {};
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-bold text-navy-900">Transport Dashboard</h1>
+      <h1 className="font-display text-2xl font-bold text-navy-900 dark:text-white">Transport Dashboard</h1>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard icon={<Bus className="w-5 h-5" />} label="Total Buses" value={staticData.BUSES.length} color="royal" />
-        <StatCard icon={<Users className="w-5 h-5" />} label="Students Assigned" value={db.getStudents().filter(s => s.busNo).length} color="navy" />
-        <StatCard icon={<CheckCircle2 className="w-5 h-5" />} label="Boarded Today" value={Math.round(db.getStudents().filter(s => s.busNo).length * 0.9)} color="success" />
-        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Not Boarded" value={Math.round(db.getStudents().filter(s => s.busNo).length * 0.1)} color="warning" />
+        <StatCard icon={<Bus className="w-5 h-5" />} label="Total Buses" value={sum.totalBuses ?? 0} color="royal" />
+        <StatCard icon={<Users className="w-5 h-5" />} label="Students Assigned" value={sum.studentsAssigned ?? 0} color="navy" />
+        <StatCard icon={<CheckCircle2 className="w-5 h-5" />} label="Boarded Today" value={sum.boardedToday ?? 0} color="success" />
+        <StatCard icon={<Clock className="w-5 h-5" />} label="Fleet Utilization" value={`${sum.totalOccupied ?? 0}/${sum.totalCapacity ?? 0}`} color="gold" />
       </div>
       <Card className="p-5">
-        <SectionHeader title="Bus Status" action={<Link to="/dashboard/transport"><Button size="sm" variant="ghost">Manage Transport</Button></Link>} />
+        <SectionHeader title="Bus Routes" action={<Link to="/dashboard/transport"><Button size="sm" variant="ghost">Manage Transport</Button></Link>} />
         <div className="space-y-2">
-          {staticData.BUSES.map(b => (
-            <div key={b.busNo} className="flex items-center justify-between p-3 rounded-xl bg-gray-50">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-royal-100 flex items-center justify-center"><Bus className="w-5 h-5 text-royal-600" /></div>
-                <div><p className="text-sm font-medium text-navy-900">{b.busNo}</p><p className="text-xs text-gray-500">{b.route}</p></div>
+          {(data.routes || []).map((b: any) => (
+            <div key={b.busNo} className="flex items-center justify-between p-3 rounded-xl bg-gray-50 dark:bg-navy-800 gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-lg bg-royal-100 dark:bg-royal-950/80 flex items-center justify-center flex-shrink-0"><Bus className="w-5 h-5 text-royal-600 dark:text-royal-400" /></div>
+                <div className="min-w-0"><p className="text-sm font-medium text-navy-900 dark:text-white">{b.busNo}</p><p className="text-xs text-gray-500 dark:text-navy-300 truncate">{b.route} · {b.driver}</p></div>
               </div>
-              <div className="flex items-center gap-3"><ProgressBar value={b.occupied} max={b.capacity} color="royal" /><span className="text-xs text-gray-500 w-16 text-right">{b.occupied}/{b.capacity}</span></div>
+              <div className="flex items-center gap-3 flex-shrink-0"><div className="w-24 sm:w-32"><ProgressBar value={b.occupied} max={b.capacity} color="royal" /></div><span className="text-xs text-gray-500 dark:text-navy-300 w-14 text-right">{b.occupied}/{b.capacity}</span></div>
             </div>
           ))}
         </div>
@@ -641,40 +644,119 @@ function TransportHome() {
   );
 }
 
-// Placement home
-function PlacementHome() {
-  const students = db.getStudents();
-  const finalYear = students.filter(s => s.year >= 3);
-  const placed = finalYear.filter(s => s.placementStatus === 'placed');
+function PlacementHome({ data }: { data: any }) {
+  const sum = data.summary || {};
   const drives = db.getDrives();
   return (
     <div className="space-y-6">
-      <h1 className="font-display text-2xl font-bold text-navy-900">HR & Placement Dashboard</h1>
+      <h1 className="font-display text-2xl font-bold text-navy-900 dark:text-white">HR & Placement Dashboard</h1>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard icon={<Users className="w-5 h-5" />} label="Final-Year Students" value={finalYear.length} color="royal" />
-        <StatCard icon={<CheckCircle2 className="w-5 h-5" />} label="Placed" value={placed.length} color="success" />
-        <StatCard icon={<Briefcase className="w-5 h-5" />} label="Active Drives" value={drives.filter(d => d.status === 'published').length} color="gold" />
-        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="With Arrears" value={finalYear.filter(s => s.arrearCount > 0).length} color="error" />
+        <StatCard icon={<Users className="w-5 h-5" />} label="Final-Year Students" value={sum.finalYearCount ?? 0} color="royal" />
+        <StatCard icon={<CheckCircle2 className="w-5 h-5" />} label="Placed" value={sum.placedCount ?? 0} color="success" />
+        <StatCard icon={<Briefcase className="w-5 h-5" />} label="Active Drives" value={sum.activeDrivesCount ?? 0} color="gold" />
+        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="With Arrears" value={sum.withArrearsCount ?? 0} color="error" />
       </div>
       <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-        <StatCard icon={<TrendingUp className="w-5 h-5" />} label="Placement %" value={`${Math.round((placed.length / finalYear.length) * 100)}%`} color="success" />
-        <StatCard icon={<Award className="w-5 h-5" />} label="Highest Package" value="₹15 LPA" color="gold" />
-        <StatCard icon={<Award className="w-5 h-5" />} label="Average Package" value="₹7.2 LPA" color="navy" />
+        <StatCard icon={<TrendingUp className="w-5 h-5" />} label="Placement %" value={sum.placementRatePct !== null && sum.placementRatePct !== undefined ? `${sum.placementRatePct}%` : 'N/A'} color="success" />
+        <StatCard icon={<Award className="w-5 h-5" />} label="Highest Package" value={sum.highestPackageLpa !== null && sum.highestPackageLpa !== undefined ? `₹${sum.highestPackageLpa} LPA` : 'N/A'} color="gold" />
+        <StatCard icon={<Award className="w-5 h-5" />} label="Average Package" value={sum.avgPackageLpa !== null && sum.avgPackageLpa !== undefined ? `₹${sum.avgPackageLpa} LPA` : 'N/A'} color="navy" />
       </div>
       <Card className="p-5">
         <SectionHeader title="Active Placement Drives" action={<Link to="/dashboard/placement"><Button size="sm" variant="primary">Manage Drives</Button></Link>} />
         <div className="space-y-3">
-          {drives.slice(0, 3).map(d => (
-            <div key={d.id} className="flex items-center justify-between p-3 rounded-xl border border-gray-100">
+          {drives.slice(0, 4).map(d => (
+            <div key={d.id} className="flex items-center justify-between p-3 rounded-xl border border-gray-100 dark:border-navy-800 gap-3 flex-wrap">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-lg flex items-center justify-center text-white font-bold text-sm" style={{ backgroundColor: d.logoColor }}>{d.company.slice(0, 2).toUpperCase()}</div>
-                <div><p className="text-sm font-medium text-navy-900">{d.company}</p><p className="text-xs text-gray-500">{d.jobRole} · {d.package}</p></div>
+                <div><p className="text-sm font-medium text-navy-900 dark:text-white">{d.company}</p><p className="text-xs text-gray-500 dark:text-navy-300">{d.jobRole} · {d.package}</p></div>
               </div>
-              <div className="text-right"><p className="text-xs text-gray-500">Eligible: <span className="font-medium text-success-600">{d.eligibleStudents.length}</span></p><p className="text-xs text-gray-500">Drive: {d.driveDate}</p></div>
+              <div className="text-right"><p className="text-xs text-gray-500 dark:text-navy-300">Eligible: <span className="font-medium text-success-600 dark:text-green-400">{d.eligibleStudents.length}</span></p><p className="text-xs text-gray-500 dark:text-navy-300">Drive: {d.driveDate}</p></div>
             </div>
           ))}
         </div>
       </Card>
+    </div>
+  );
+}
+
+function AccountantHome({ data }: { data: any }) {
+  const fees = data.fees || {};
+  const sum = fees.summary || {};
+  const chartData = (fees.byDepartment || []).map((d: any) => ({
+    month: d.departmentCode,
+    collected: d.collected,
+    pending: d.pending,
+  }));
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <h1 className="font-display text-2xl font-bold text-navy-900 dark:text-white">Finance & Fee Accounts Dashboard</h1>
+        <Link to="/dashboard/reports"><Button variant="primary" size="sm">Fee Reconciliation Exports</Button></Link>
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard icon={<DollarSign className="w-5 h-5" />} label="Total Billed" value={formatInrCompact(sum.totalBilled ?? 0)} color="navy" />
+        <StatCard icon={<CheckCircle2 className="w-5 h-5" />} label="Collected" value={formatInrCompact(sum.totalCollected ?? 0)} color="success" />
+        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Pending Dues" value={formatInrCompact(sum.totalPending ?? 0)} color="error" />
+        <StatCard icon={<Users className="w-5 h-5" />} label="Defaulters" value={sum.defaultersCount ?? 0} color="warning" />
+      </div>
+      <div className="grid lg:grid-cols-2 gap-5">
+        <ChartCard title="Fee Collection by Department" subtitle="Collected vs pending (₹)">
+          <FeeCollectionChart data={chartData} />
+        </ChartCard>
+        <Card className="p-5">
+          <SectionHeader title="Recent Fee Transactions" action={<Link to="/dashboard/fees"><Button size="sm" variant="ghost">Manage Fees</Button></Link>} />
+          <div className="space-y-2">
+            {(fees.recentPayments || []).slice(0, 6).map((p: any) => (
+              <div key={p.id} className="flex items-center justify-between py-2 border-b border-gray-50 dark:border-navy-800 last:border-0 text-sm">
+                <div><p className="font-medium text-navy-900 dark:text-white">{p.studentRegNo}</p><p className="text-xs text-gray-500 dark:text-navy-300">{p.component} · {p.mode}</p></div>
+                <div className="text-right"><p className="font-semibold text-success-600 dark:text-green-400">₹{p.amount.toLocaleString('en-IN')}</p><p className="text-xs text-gray-400 dark:text-navy-400">{p.paidAt}</p></div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+function SecurityHome({ data }: { data: any }) {
+  const sum = data.summary || {};
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center justify-between flex-wrap gap-3">
+        <h1 className="font-display text-2xl font-bold text-navy-900 dark:text-white">Campus Security & Gate Monitor</h1>
+        <Link to="/dashboard/scanner"><Button variant="primary" size="sm" icon={<QrCode className="w-4 h-4" />}>Open Smart Scanner</Button></Link>
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <StatCard icon={<ShieldCheck className="w-5 h-5" />} label="Scan Devices" value={sum.totalDevices ?? 0} color="navy" />
+        <StatCard icon={<CheckCircle2 className="w-5 h-5" />} label="Online Devices" value={sum.onlineDevices ?? 0} color="success" />
+        <StatCard icon={<QrCode className="w-5 h-5" />} label="Scans Today" value={sum.todayScansCount ?? 0} color="royal" />
+        <StatCard icon={<AlertCircle className="w-5 h-5" />} label="Invalid Alerts" value={sum.invalidScansCount ?? 0} color="error" />
+      </div>
+      <div className="grid lg:grid-cols-2 gap-5">
+        <Card className="p-5">
+          <SectionHeader title="Gate & Campus Scanners" />
+          <div className="space-y-2">
+            {(data.devices || []).map((d: any) => (
+              <div key={d.id} className="flex items-center justify-between p-2.5 rounded-lg bg-gray-50 dark:bg-navy-800 text-sm">
+                <div><p className="font-medium text-navy-900 dark:text-white">{d.name}</p><p className="text-xs text-gray-500 dark:text-navy-300">{d.location} · {d.operator}</p></div>
+                <Badge variant={d.status === 'online' ? 'success' : 'error'}>{d.status}</Badge>
+              </div>
+            ))}
+          </div>
+        </Card>
+        <Card className="p-5">
+          <SectionHeader title="Recent Campus Scans" />
+          <div className="space-y-2">
+            {(data.recentEvents || []).slice(0, 8).map((e: any) => (
+              <div key={e.id} className="flex items-center justify-between py-2 border-b border-gray-50 dark:border-navy-800 last:border-0 text-sm">
+                <div><p className="font-medium text-navy-900 dark:text-white">{e.studentName} ({e.studentRegNo})</p><p className="text-xs text-gray-500 dark:text-navy-300">{e.module} · {e.action}</p></div>
+                <Badge variant={e.status === 'success' ? 'success' : 'error'}>{e.status}</Badge>
+              </div>
+            ))}
+          </div>
+        </Card>
+      </div>
     </div>
   );
 }

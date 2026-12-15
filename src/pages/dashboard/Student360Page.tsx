@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   UserSearch, Search, GraduationCap, Award, Calendar, AlertCircle,
@@ -11,18 +11,19 @@ import { Card, Badge, Button, Input, Select, StatCard, SectionHeader, Avatar, Pr
 import { useAuth } from '@/context/AuthContext';
 import { useToast } from '@/context/ToastContext';
 import { ResultsChart } from '@/components/charts';
+import { StudentPredictionPanel } from '@/pages/dashboard/IntelligencePages';
 import { formatDate, formatDateTime, formatTime } from '@/lib/crypto';
 import type { Student } from '@/types';
 
 const TABS = [
-  'Overview', 'Personal', 'Academics', 'Attendance', 'Marks', 'Results', 'Arrears',
+  'Overview', 'AI Predictions', 'Personal', 'Academics', 'Attendance', 'Marks', 'Results', 'Arrears',
   'Fees', 'Library', 'Hostel', 'Transport', 'Placement', 'Internships', 'Projects',
   'Certifications', 'Achievements', 'Sports', 'Clubs', 'Events', 'Leave',
   'Mentoring', 'Documents', 'Smart Scan History', 'Timeline',
 ];
 
 const STUDENT_TABS = [
-  'Overview', 'Personal', 'Academics', 'Attendance', 'Marks', 'Results',
+  'Overview', 'AI Predictions', 'Personal', 'Academics', 'Attendance', 'Marks', 'Results',
   'Timetable', 'Assignments', 'Examinations', 'Fees', 'Leave', 'Notifications', 'Achievements',
 ];
 
@@ -31,9 +32,17 @@ export function Student360Page() {
   const { user } = useAuth();
   const { show } = useToast();
   const studentRegNo = user?.role === 'student' ? user.linkedStudentRegNo || null : null;
-  const [searchInput, setSearchInput] = useState('');
-  const [selectedReg, setSelectedReg] = useState<string | null>(studentRegNo);
+  const regParam = !studentRegNo ? params.get('reg') : null;
+  const [searchInput, setSearchInput] = useState(regParam || '');
+  const [selectedReg, setSelectedReg] = useState<string | null>(studentRegNo || regParam);
   const [activeTab, setActiveTab] = useState('Overview');
+
+  useEffect(() => {
+    if (!studentRegNo && regParam && regParam !== selectedReg) {
+      setSelectedReg(regParam);
+      setSearchInput(regParam);
+    }
+  }, [regParam, studentRegNo, selectedReg]);
 
   const students = db.getStudents();
   const student = useMemo(() => students.find(s => s.registerNo === selectedReg), [students, selectedReg]);
@@ -529,6 +538,10 @@ export function Student360Profile({ student, activeTab, setActiveTab, tabs = TAB
               ))}
             </div>
           </div>
+        )}
+
+        {activeTab === 'AI Predictions' && (
+          <StudentPredictionPanel registerNo={student.registerNo} />
         )}
 
         {activeTab === 'Timeline' && (

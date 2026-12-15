@@ -1,0 +1,13 @@
+.git
+.bolt
+node_modules
+dist
+dist-ssr
+backend
+*.log
+.env
+.env.*
+!.env.example
+.vscode
+.idea
+.DS_Store

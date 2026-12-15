@@ -1,0 +1,133 @@
+name: Smart AMS CI & Docker Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  backend-tests:
+    name: Backend Regression & PostgreSQL Migrations
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: smartams_ci
+          POSTGRES_USER: smartams_app
+          POSTGRES_PASSWORD: ci_strong_password_123
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U smartams_app -d smartams_ci"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend dependencies
+        working-directory: backend
+        run: pip install -r requirements.txt
+      - name: Verify Alembic migrations & schema parity on PostgreSQL
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql+psycopg://smartams_app:ci_strong_password_123@127.0.0.1:5432/smartams_ci
+        run: |
+          alembic upgrade head
+          alembic check
+      - name: Run full pytest suite
+        working-directory: backend
+        run: pytest -v
+      - name: Verify production startup validation against CI PostgreSQL
+        working-directory: backend
+        env:
+          ENVIRONMENT: production
+          DEBUG: "false"
+          AUTO_SEED: "false"
+          ENABLE_API_DOCS: "false"
+          DATABASE_URL: postgresql+psycopg://smartams_app:ci_strong_password_123@127.0.0.1:5432/smartams_ci
+          JWT_SECRET_KEY: ci_jwt_access_secret_key_must_be_over_32_characters
+          JWT_REFRESH_SECRET_KEY: ci_jwt_refresh_secret_key_must_be_over_32_chars
+          QR_HMAC_SECRET: ci_qr_hmac_secret_key_must_be_over_32_characters
+          CORS_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
+          ALLOWED_HOSTS: localhost,127.0.0.1
+        run: |
+          python -c "from app.main import app; from app.core.config import get_settings; s=get_settings(); assert s.ENVIRONMENT=='production'; assert app.docs_url is None; print('CI_PROD_APP_OK')"
+
+  frontend-build-and-secret-scan:
+    name: Frontend Build & Production Bundle Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install & build production bundle
+        run: |
+          npm ci
+          npm run build
+      - name: Verify production bundle excludes demo passwords & backend secrets
+        run: |
+          if grep -rnE "admin123|principal123|chairman123|hr123|faculty123|student123|parent123|library123|warden123|transport123|DEMO_ACCOUNTS|DEMO_USERS|JWT_SECRET_KEY|JWT_REFRESH_SECRET_KEY|QR_HMAC_SECRET|smartams-dev-jwt" dist/assets/*.js; then
+            echo "ERROR: Exposed demo credentials or secrets detected in production bundle!"
+            exit 1
+          fi
+
+  docker-compose-verification:
+    name: Docker Build & Compose Staging Smoke Test
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend-build-and-secret-scan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate compose config & build containers
+        env:
+          POSTGRES_DB: smartams
+          POSTGRES_USER: smartams_app
+          POSTGRES_PASSWORD: ci_pg_password_strong_2026
+          JWT_SECRET_KEY: ci_jwt_access_secret_key_must_be_over_32_characters
+          JWT_REFRESH_SECRET_KEY: ci_jwt_refresh_secret_key_must_be_over_32_chars
+          QR_HMAC_SECRET: ci_qr_hmac_secret_key_must_be_over_32_characters
+          CORS_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
+          ALLOWED_HOSTS: localhost,127.0.0.1,frontend,backend
+        run: |
+          docker compose config -q
+          docker compose build
+          docker compose up -d
+          ready=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/nginx-health >/dev/null && curl -fsS http://127.0.0.1:8080/api/v1/health/ready | grep -q '"ready"'; then
+              ready=1
+              break
+            fi
+            sleep 3
+          done
+          if [ "$ready" -ne 1 ]; then
+            docker compose logs
+            docker compose down -v
+            exit 1
+          fi
+          docs_code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/docs)
+          openapi_code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/openapi.json)
+          echo "Backend Swagger docs codes: /docs=$docs_code /openapi.json=$openapi_code"
+          [ "$docs_code" = "404" ] && [ "$openapi_code" = "404" ]
+          curl -fsSI http://127.0.0.1:8080/ | grep -iq "x-content-type-options: nosniff"
+          curl -fsSI http://127.0.0.1:8080/ | grep -iq "x-frame-options: DENY"
+          got_429=0
+          for j in $(seq 1 18); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://127.0.0.1:8080/api/v1/auth/login -H "Content-Type: application/json" -d '{"username":"nonexistent","password":"bad"}')
+            if [ "$code" = "429" ]; then
+              got_429=1
+              break
+            fi
+          done
+          echo "Nginx auth rate-limit triggered HTTP 429: $got_429"
+          [ "$got_429" = "1" ]
+          docker compose ps
+          docker volume ls
+          docker compose down -v

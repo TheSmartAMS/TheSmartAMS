@@ -244,18 +244,18 @@ export function generateStudents(): Student[] {
   return students;
 }
 
-export const DEMO_USERS: User[] = [
-  { id: 'U1', username: 'admin', password: 'admin123', role: 'admin', name: 'Rajesh Kumar', email: 'admin@smartams.edu.in', phone: '+919876543210', avatarColor: '#1e3152' },
-  { id: 'U2', username: 'principal', password: 'principal123', role: 'principal', name: 'Dr. S. Murugesan', email: 'principal@smartams.edu.in', phone: '+919876543211', avatarColor: '#1e3152' },
-  { id: 'U3', username: 'chairman', password: 'chairman123', role: 'chairman', name: 'Dr. V. Ramanathan', email: 'chairman@smartams.edu.in', phone: '+919876543212', avatarColor: '#1e3152' },
-  { id: 'U4', username: 'hr001', password: 'hr123', role: 'hr_placement', name: 'Dr. K. Priya', email: 'hr@smartams.edu.in', phone: '+919876543213', avatarColor: '#1735e1', departmentCode: 'CSE' },
-  { id: 'U5', username: 'faculty001', password: 'faculty123', role: 'faculty', name: 'Dr. R. Senthil Kumar', email: 'faculty001@smartams.edu.in', phone: '+919876543214', avatarColor: '#3366ff', departmentCode: 'CSE' },
-  { id: 'U6', username: 'student001', passwordHash: 'f86cc6a596c2ab7f16a11a5e420bde4c87c27e84649d5e16307e2b90f02d96e9', role: 'student', name: 'Arjun Kumar', email: 'TSAMS23CSE001@smartams.edu.in', phone: '+919876543215', avatarColor: '#3366ff', linkedStudentRegNo: 'TSAMS23CSE001' },
-  { id: 'U7', username: 'parent001', password: 'parent123', role: 'parent', name: 'Demo Parent', email: 'parent001@smartams.edu.in', phone: '+919876543216', avatarColor: '#d29613', linkedStudentRegNo: 'TSAMS23CSE001' },
-  { id: 'U8', username: 'library001', password: 'library123', role: 'librarian', name: 'S. Bhuvana', email: 'library@smartams.edu.in', phone: '+919876543217', avatarColor: '#15803d' },
-  { id: 'U9', username: 'warden001', password: 'warden123', role: 'hostel_warden', name: 'Prof. M. Rajesh', email: 'warden@smartams.edu.in', phone: '+919876543218', avatarColor: '#b91c1c' },
-  { id: 'U10', username: 'transport001', password: 'transport123', role: 'transport_manager', name: 'T. Suresh', email: 'transport@smartams.edu.in', phone: '+919876543219', avatarColor: '#5a8cff' },
-];
+export const DEMO_USERS: User[] = import.meta.env.DEV ? [
+  { id: 'U1', username: 'admin', role: 'admin', name: 'Rajesh Kumar', email: 'admin@smartams.edu.in', phone: '+919876543210', avatarColor: '#1e3152' },
+  { id: 'U2', username: 'principal', role: 'principal', name: 'Dr. S. Murugesan', email: 'principal@smartams.edu.in', phone: '+919876543211', avatarColor: '#1e3152' },
+  { id: 'U3', username: 'chairman', role: 'chairman', name: 'Dr. V. Ramanathan', email: 'chairman@smartams.edu.in', phone: '+919876543212', avatarColor: '#1e3152' },
+  { id: 'U4', username: 'hr001', role: 'hr_placement', name: 'Dr. K. Priya', email: 'hr@smartams.edu.in', phone: '+919876543213', avatarColor: '#1735e1', departmentCode: 'CSE' },
+  { id: 'U5', username: 'faculty001', role: 'faculty', name: 'Dr. R. Senthil Kumar', email: 'faculty001@smartams.edu.in', phone: '+919876543214', avatarColor: '#3366ff', departmentCode: 'CSE' },
+  { id: 'U6', username: 'student001', role: 'student', name: 'Arjun Kumar', email: 'TSAMS23CSE001@smartams.edu.in', phone: '+919876543215', avatarColor: '#3366ff', linkedStudentRegNo: 'TSAMS23CSE001' },
+  { id: 'U7', username: 'parent001', role: 'parent', name: 'Demo Parent', email: 'parent001@smartams.edu.in', phone: '+919876543216', avatarColor: '#d29613', linkedStudentRegNo: 'TSAMS23CSE001' },
+  { id: 'U8', username: 'library001', role: 'librarian', name: 'S. Bhuvana', email: 'library@smartams.edu.in', phone: '+919876543217', avatarColor: '#15803d' },
+  { id: 'U9', username: 'warden001', role: 'hostel_warden', name: 'Prof. M. Rajesh', email: 'warden@smartams.edu.in', phone: '+919876543218', avatarColor: '#b91c1c' },
+  { id: 'U10', username: 'transport001', role: 'transport_manager', name: 'T. Suresh', email: 'transport@smartams.edu.in', phone: '+919876543219', avatarColor: '#5a8cff' },
+] : [];
 
 export function ensureArjun(students: Student[]): Student {
   const arjun = students.find(s => s.registerNo === 'TSAMS23CSE001');

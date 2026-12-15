@@ -1,11 +1,10 @@
 import { useState, useMemo } from 'react';
-import { Users, Search, Filter, Download, Plus, Eye, Edit, Award, Calendar, AlertCircle, Briefcase } from 'lucide-react';
-import { db, staticData } from '@/lib/store';
-import { Card, Badge, Button, Input, Select, StatCard, SectionHeader, Avatar, DataTable, EmptyState, ProgressBar } from '@/components/ui';
+import { Users, Search, Plus, Eye, Edit, Calendar, AlertCircle, Briefcase } from 'lucide-react';
+import { db } from '@/lib/store';
+import { Card, Badge, Button, Input, Select, StatCard, Avatar, DataTable } from '@/components/ui';
 import { Modal } from '@/components/ui/Modal';
 import { useToast } from '@/context/ToastContext';
 import { useNavigate } from 'react-router-dom';
-import { secureToken } from '@/lib/crypto';
 import type { Student } from '@/types';
 
 export function StudentsPage() {
@@ -16,7 +15,10 @@ export function StudentsPage() {
   const [deptFilter, setDeptFilter] = useState('');
   const [advFilter, setAdvFilter] = useState('');
   const [viewStudent, setViewStudent] = useState<Student | null>(null);
+  const [editStudent, setEditStudent] = useState<Student | null>(null);
+  const [editForm, setEditForm] = useState({ name: '', section: 'A', cgpa: '8.0', attendance: '85', arrearCount: '0', phone: '', status: 'active' as 'active' | 'inactive' });
   const [addOpen, setAddOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [newStudent, setNewStudent] = useState({ name: '', dept: 'CSE', section: 'A', cgpa: '8.0', attendance: '85', phone: '', email: '' });
 
   const filtered = useMemo(() => {
@@ -36,32 +38,64 @@ export function StudentsPage() {
     return r;
   }, [students, search, deptFilter, advFilter]);
 
-  const handleAdd = () => {
+  const openEditModal = (s: Student) => {
+    setEditStudent(s);
+    setEditForm({
+      name: s.name,
+      section: s.section,
+      cgpa: String(s.cgpa),
+      attendance: String(s.attendance),
+      arrearCount: String(s.arrearCount),
+      phone: s.phone,
+      status: s.status,
+    });
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editStudent || !editForm.name.trim()) { show('error', 'Name is required.'); return; }
+    setSubmitting(true);
+    try {
+      await db.saveStudentUpdate(editStudent.registerNo, {
+        name: editForm.name.trim(),
+        section: editForm.section,
+        cgpa: parseFloat(editForm.cgpa),
+        attendance: parseInt(editForm.attendance, 10),
+        arrearCount: parseInt(editForm.arrearCount, 10),
+        phone: editForm.phone.trim(),
+        status: editForm.status,
+      });
+      setStudents([...db.getStudents()]);
+      setEditStudent(null);
+      show('success', `Updated student ${editStudent.registerNo}`);
+    } catch (err: any) {
+      show('error', err?.message || 'Failed to update student.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleAdd = async () => {
     if (!newStudent.name.trim()) { show('error', 'Name is required.'); return; }
-    const dept = staticData.DEPARTMENTS.find(d => d.code === newStudent.dept)!;
-    const count = students.filter(s => s.departmentCode === newStudent.dept).length + 1;
-    const regNo = `TSAMS23${newStudent.dept}${String(count).padStart(3, '0')}`;
-    const student: Student = {
-      id: `STU${String(students.length + 1).padStart(4, '0')}`,
-      registerNo: regNo,
-      name: newStudent.name,
-      departmentCode: newStudent.dept,
-      departmentName: dept.fullName,
-      batch: '2023-2027', admissionYear: 2023, year: 4, semester: 7, section: newStudent.section,
-      cgpa: parseFloat(newStudent.cgpa), attendance: parseInt(newStudent.attendance), arrearCount: 0,
-      status: 'active', email: newStudent.email || `${regNo.toLowerCase()}@smartams.edu.in`, phone: newStudent.phone || '+919800000000',
-      bloodGroup: 'O+', gender: 'Male', dob: '2002-01-01', address: 'Salem, Tamil Nadu',
-      parentName: 'Parent', parentPhone: '+919800000000', guardianRelation: 'Father',
-      photoColor: '#3366ff', placementStatus: 'not_placed', tenthMarks: 80, twelfthMarks: 80,
-      skills: [], certifications: [], projects: [], internships: [], achievements: [],
-      semesterResults: [], cardToken: secureToken(regNo), cardActive: true,
-      readinessScore: { academics: 24, technical: 10, aptitude: 8, communication: 8, projects: 0, internships: 0, training: 2 },
-    };
-    db.addStudent(student);
-    setStudents(db.getStudents());
-    setAddOpen(false);
-    setNewStudent({ name: '', dept: 'CSE', section: 'A', cgpa: '8.0', attendance: '85', phone: '', email: '' });
-    show('success', `Student added: ${regNo}`);
+    setSubmitting(true);
+    try {
+      const created = await db.createStudent({
+        name: newStudent.name.trim(),
+        departmentCode: newStudent.dept,
+        section: newStudent.section,
+        cgpa: parseFloat(newStudent.cgpa),
+        attendance: parseInt(newStudent.attendance, 10),
+        phone: newStudent.phone || '+919800000000',
+        email: newStudent.email || '',
+      });
+      setStudents([...db.getStudents()]);
+      setAddOpen(false);
+      setNewStudent({ name: '', dept: 'CSE', section: 'A', cgpa: '8.0', attendance: '85', phone: '', email: '' });
+      show('success', `Student added: ${created.registerNo}`);
+    } catch (err: any) {
+      show('error', err?.message || 'Failed to create student.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -80,12 +114,15 @@ export function StudentsPage() {
 
       <Card className="p-4">
         <div className="flex gap-3 flex-wrap mb-4">
-          <div className="flex-1 min-w-[200px] relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <Input placeholder="Search by name or register number..." value={search} onChange={e => setSearch(e.target.value)} className="pl-9" />
-          </div>
-          <Select value={deptFilter} onChange={e => setDeptFilter(e.target.value)} className="w-40"><option value="">All Departments</option>{staticData.DEPARTMENTS.map(d => <option key={d.code} value={d.code}>{d.code}</option>)}</Select>
-          <Select value={advFilter} onChange={e => setAdvFilter(e.target.value)} className="w-48">
+          <Input
+            leftIcon={<Search className="w-4 h-4" />}
+            placeholder="Search by name or register number..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            className="flex-1 min-w-[200px]"
+          />
+          <Select value={deptFilter} onChange={e => setDeptFilter(e.target.value)} aria-label="Filter by department" className="w-full sm:w-44"><option value="">All Departments</option>{db.getDepartments().map(d => <option key={d.code} value={d.code}>{d.code}</option>)}</Select>
+          <Select value={advFilter} onChange={e => setAdvFilter(e.target.value)} aria-label="Advanced student filters" className="w-full sm:w-48">
             <option value="">Advanced Filters</option>
             <option value="below75">Attendance Below 75%</option>
             <option value="cgpa9">CGPA Above 9</option>
@@ -100,15 +137,22 @@ export function StudentsPage() {
         </div>
 
         <DataTable
+          pageSize={20}
+          rowKey={(s: Student) => s.registerNo}
           columns={[
-            { key: 'name', label: 'Student', render: (s: Student) => <div className="flex items-center gap-2"><Avatar name={s.name} color={s.photoColor} size="sm" /><div><p className="font-medium text-navy-900">{s.name}</p><p className="text-xs text-gray-500">{s.registerNo}</p></div></div> },
+            { key: 'name', label: 'Student', render: (s: Student) => <div className="flex items-center gap-2"><Avatar name={s.name} color={s.photoColor} size="sm" /><div><p className="font-medium text-navy-900 dark:text-white">{s.name}</p><p className="text-xs text-gray-500 dark:text-navy-300">{s.registerNo}</p></div></div> },
             { key: 'departmentCode', label: 'Dept' },
-            { key: 'year', label: 'Year', render: (s: Student) => `Y${s.year} S${s.semester}` },
+            { key: 'year', label: 'Year', hideOnMobile: true, render: (s: Student) => `Y${s.year} S${s.semester}` },
             { key: 'cgpa', label: 'CGPA', render: (s: Student) => <span className="font-medium">{s.cgpa}</span> },
             { key: 'attendance', label: 'Att%', render: (s: Student) => <Badge variant={s.attendance >= 75 ? 'success' : 'error'}>{s.attendance}%</Badge> },
-            { key: 'arrearCount', label: 'Arrears', render: (s: Student) => <Badge variant={s.arrearCount === 0 ? 'success' : 'error'}>{s.arrearCount}</Badge> },
-            { key: 'placementStatus', label: 'Placement', render: (s: Student) => <Badge variant={s.placementStatus === 'placed' ? 'success' : s.placementStatus === 'in_process' ? 'warning' : 'default'}>{s.placementStatus === 'placed' ? 'Placed' : s.placementStatus === 'in_process' ? 'In Process' : 'N/A'}</Badge> },
-            { key: 'actions', label: '', render: (s: Student) => <Button size="sm" variant="ghost" icon={<Eye className="w-3.5 h-3.5" />} onClick={(e) => { e.stopPropagation(); navigate(`/dashboard/student-360?reg=${s.registerNo}`); }}>View</Button> },
+            { key: 'arrearCount', label: 'Arrears', hideOnMobile: true, render: (s: Student) => <Badge variant={s.arrearCount === 0 ? 'success' : 'error'}>{s.arrearCount}</Badge> },
+            { key: 'placementStatus', label: 'Placement', hideOnMobile: true, render: (s: Student) => <Badge variant={s.placementStatus === 'placed' ? 'success' : s.placementStatus === 'in_process' ? 'warning' : 'default'}>{s.placementStatus === 'placed' ? 'Placed' : s.placementStatus === 'in_process' ? 'In Process' : 'N/A'}</Badge> },
+            { key: 'actions', label: '', render: (s: Student) => (
+              <div className="flex gap-1">
+                <Button size="sm" variant="ghost" icon={<Eye className="w-3.5 h-3.5" />} onClick={(e) => { e.stopPropagation(); navigate(`/dashboard/student-360?reg=${s.registerNo}`); }}>View</Button>
+                <Button size="sm" variant="ghost" icon={<Edit className="w-3.5 h-3.5" />} onClick={(e) => { e.stopPropagation(); openEditModal(s); }}>Edit</Button>
+              </div>
+            ) },
           ]}
           data={filtered}
           onRowClick={(s) => setViewStudent(s)}
@@ -118,11 +162,11 @@ export function StudentsPage() {
 
       {/* Add student modal */}
       <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add New Student" size="lg"
-        footer={<><Button variant="outline" onClick={() => setAddOpen(false)}>Cancel</Button><Button variant="primary" onClick={handleAdd}>Add Student</Button></>}
+        footer={<><Button variant="outline" onClick={() => setAddOpen(false)}>Cancel</Button><Button variant="primary" loading={submitting} onClick={() => void handleAdd()}>Add Student</Button></>}
       >
         <div className="grid md:grid-cols-2 gap-4">
           <Input label="Full Name" value={newStudent.name} onChange={e => setNewStudent({ ...newStudent, name: e.target.value })} placeholder="Enter student name" />
-          <Select label="Department" value={newStudent.dept} onChange={e => setNewStudent({ ...newStudent, dept: e.target.value })}>{staticData.DEPARTMENTS.map(d => <option key={d.code} value={d.code}>{d.fullName}</option>)}</Select>
+          <Select label="Department" value={newStudent.dept} onChange={e => setNewStudent({ ...newStudent, dept: e.target.value })}>{db.getDepartments().map(d => <option key={d.code} value={d.code}>{d.fullName}</option>)}</Select>
           <Select label="Section" value={newStudent.section} onChange={e => setNewStudent({ ...newStudent, section: e.target.value })}><option value="A">A</option><option value="B">B</option></Select>
           <Input label="CGPA" type="number" step="0.01" value={newStudent.cgpa} onChange={e => setNewStudent({ ...newStudent, cgpa: e.target.value })} />
           <Input label="Attendance %" type="number" value={newStudent.attendance} onChange={e => setNewStudent({ ...newStudent, attendance: e.target.value })} />
@@ -130,6 +174,21 @@ export function StudentsPage() {
           <Input label="Email" value={newStudent.email} onChange={e => setNewStudent({ ...newStudent, email: e.target.value })} placeholder="student@smartams.edu.in" />
         </div>
         <p className="text-xs text-gray-400 mt-4">A unique Register Number and Smart ID card token will be auto-generated.</p>
+      </Modal>
+
+      {/* Edit student modal */}
+      <Modal open={!!editStudent} onClose={() => setEditStudent(null)} title={`Edit Student — ${editStudent?.registerNo || ''}`} size="lg"
+        footer={<><Button variant="outline" onClick={() => setEditStudent(null)}>Cancel</Button><Button variant="primary" loading={submitting} onClick={() => void handleSaveEdit()}>Save Changes</Button></>}
+      >
+        <div className="grid md:grid-cols-2 gap-4">
+          <Input label="Full Name" value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} />
+          <Select label="Section" value={editForm.section} onChange={e => setEditForm({ ...editForm, section: e.target.value })}><option value="A">A</option><option value="B">B</option></Select>
+          <Input label="CGPA" type="number" step="0.01" value={editForm.cgpa} onChange={e => setEditForm({ ...editForm, cgpa: e.target.value })} />
+          <Input label="Attendance %" type="number" value={editForm.attendance} onChange={e => setEditForm({ ...editForm, attendance: e.target.value })} />
+          <Input label="Arrear Count" type="number" value={editForm.arrearCount} onChange={e => setEditForm({ ...editForm, arrearCount: e.target.value })} />
+          <Input label="Phone" value={editForm.phone} onChange={e => setEditForm({ ...editForm, phone: e.target.value })} />
+          <Select label="Status" value={editForm.status} onChange={e => setEditForm({ ...editForm, status: e.target.value as 'active' | 'inactive' })}><option value="active">Active</option><option value="inactive">Inactive</option></Select>
+        </div>
       </Modal>
 
       {/* View student modal */}

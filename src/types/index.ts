@@ -8,8 +8,6 @@ export type Role =
 export interface User {
   id: string;
   username: string;
-  password?: string; // demo-only legacy password
-  passwordHash?: string;
   role: Role;
   name: string;
   email: string;
@@ -264,6 +262,8 @@ export interface Event {
   description: string;
   organizer: string;
   status: 'upcoming' | 'completed';
+  registrationCount?: number;
+  registered?: boolean;
 }
 
 export interface Club {
@@ -273,6 +273,7 @@ export interface Club {
   coordinator: string;
   members: number;
   description: string;
+  joined?: boolean;
 }
 
 export interface LeaveRequest {
@@ -291,9 +292,14 @@ export interface Notification {
   id: string;
   title: string;
   message: string;
-  type: 'attendance' | 'exam' | 'fee' | 'library' | 'hostel' | 'transport' | 'placement' | 'event' | 'holiday' | 'general';
+  type: string;
   date: string;
   read: boolean;
+  targetRole?: string;
+  targetRegNo?: string;
+  departmentCode?: string;
+  priority?: 'normal' | 'high';
+  createdBy?: string;
 }
 
 export interface ScanEvent {
@@ -358,6 +364,7 @@ export interface MaintenanceRequest {
 }
 
 export interface TimetableSlot {
+  id?: number;
   day: string;
   period: number;
   time: string;
@@ -384,6 +391,90 @@ export interface Assignment {
   status: 'pending' | 'submitted' | 'graded';
   maxMarks: number;
   obtainedMarks?: number;
+  description?: string;
+  submissionCount?: number;
+}
+
+export interface AttendanceRecord {
+  id: number;
+  sessionId: string;
+  studentRegNo: string;
+  studentName: string;
+  status: 'present' | 'absent' | 'late';
+  markedVia: 'qr' | 'manual';
+  markedAt: string;
+}
+
+export interface AttendanceSession {
+  id: string;
+  departmentCode: string;
+  year: number;
+  semester: number;
+  section: string;
+  subjectCode: string;
+  facultyUsername: string;
+  date: string;
+  period: number;
+  status: 'active' | 'completed';
+  createdAt: string;
+  endedAt?: string;
+  records: AttendanceRecord[];
+}
+
+export interface ExamSchedule {
+  id: string;
+  title: string;
+  subjectCode: string;
+  subjectName: string;
+  departmentCode: string;
+  semester: number;
+  examDate: string;
+  time: string;
+  hall: string;
+  mode: 'Offline' | 'Online';
+  maxMarks: number;
+  status: 'upcoming' | 'ongoing' | 'completed';
+}
+
+export interface FeeAccount {
+  studentRegNo: string;
+  studentName: string;
+  departmentCode: string;
+  tuitionTotal: number;
+  tuitionPaid: number;
+  examTotal: number;
+  examPaid: number;
+  libraryTotal: number;
+  libraryPaid: number;
+  labTotal: number;
+  labPaid: number;
+  hostelTotal: number;
+  hostelPaid: number;
+  transportTotal: number;
+  transportPaid: number;
+}
+
+export interface FeePayment {
+  id: string;
+  studentRegNo: string;
+  component: 'tuition' | 'exam' | 'library' | 'lab' | 'hostel' | 'transport';
+  amount: number;
+  mode: string;
+  transactionId: string;
+  paidAt: string;
+}
+
+export interface AdmissionApplication {
+  id: string;
+  applicantName: string;
+  email: string;
+  phone: string;
+  departmentCode: string;
+  program: string;
+  tenthMarks: number;
+  twelfthMarks: number;
+  status: 'pending' | 'verified' | 'admitted' | 'rejected';
+  appliedDate: string;
 }
 
 export interface NewsArticle {
@@ -411,9 +502,21 @@ export interface SportsItem {
 }
 
 export interface ResearchItem {
+  id?: string;
   title: string;
   type: string;
   author: string;
   department: string;
   year: number;
+  createdAt?: string;
+}
+
+export interface InstitutionSettings {
+  id: string;
+  institutionName: string;
+  academicYear: string;
+  currentSemesterMode: 'odd' | 'even';
+  attendanceThresholdPct: number;
+  updatedAt: string;
+  updatedBy?: string;
 }

@@ -1,312 +1,728 @@
 import type {
   Student, ScanEvent, BookIssue, LibraryVisit, LeaveRequest,
   Notification, AuditLog, Certificate, PlacementDrive, TimetableSlot,
+  Department, Faculty, Subject, Book, ScanDevice, Role,
+  Hostel, Bus, ExamSchedule, Assignment, FeeAccount, FeePayment,
+  AdmissionApplication, InventoryItem, MaintenanceRequest, AttendanceSession,
+  ResearchItem, Event, Club, InstitutionSettings,
 } from '@/types';
 import {
-  DEMO_USERS, DEPARTMENTS, FACULTY, SUBJECTS, BOOKS, COMPANIES,
-  PLACEMENT_DRIVES, HOSTELS, BUSES, EVENTS, CLUBS, SPORTS, RESEARCH,
+  DEPARTMENTS, FACULTY, SUBJECTS, BOOKS, COMPANIES,
+  HOSTELS, BUSES, EVENTS, CLUBS, SPORTS, RESEARCH,
   NEWS, TESTIMONIALS, SCAN_DEVICES, INVENTORY, MAINTENANCE, FACILITIES,
-  generateStudents, ensureArjun,
 } from '@/data/seed';
-import type { User, Role } from '@/types';
-
-const STORE_KEY = 'smartams_data_v1';
-const AUTH_KEY = 'smartams_auth_v1';
+import { apiDownload, apiRequest } from '@/lib/api';
 
 interface DataStore {
   students: Student[];
+  departments: Department[];
+  faculty: Faculty[];
+  subjects: Subject[];
+  books: Book[];
   bookIssues: BookIssue[];
   libraryVisits: LibraryVisit[];
   scanEvents: ScanEvent[];
+  scanDevices: ScanDevice[];
   leaveRequests: LeaveRequest[];
   notifications: Notification[];
   auditLogs: AuditLog[];
   certificates: Certificate[];
   drives: PlacementDrive[];
   timetable: TimetableSlot[];
+  hostels: Hostel[];
+  buses: Bus[];
+  exams: ExamSchedule[];
+  assignments: Assignment[];
+  feeAccounts: FeeAccount[];
+  feePayments: FeePayment[];
+  admissions: AdmissionApplication[];
+  inventory: InventoryItem[];
+  maintenance: MaintenanceRequest[];
+  attendanceSessions: AttendanceSession[];
+  research: ResearchItem[];
+  events: Event[];
+  clubs: Club[];
+  institutionSettings: InstitutionSettings | null;
 }
 
-function computeEligibility(drive: PlacementDrive, students: Student[]): PlacementDrive {
-  const eligible: string[] = [];
-  const notEligible: { regNo: string; name: string; reason: string }[] = [];
-  for (const s of students) {
-    if (!drive.eligibleDepts.includes(s.departmentCode)) {
-      notEligible.push({ regNo: s.registerNo, name: s.name, reason: `Department ${s.departmentCode} not eligible` });
-      continue;
-    }
-    if (s.batch !== drive.batch) {
-      notEligible.push({ regNo: s.registerNo, name: s.name, reason: `Batch ${s.batch} not matching` });
-      continue;
-    }
-    const reasons: string[] = [];
-    if (s.cgpa < drive.minCgpa) reasons.push(`CGPA ${s.cgpa} < ${drive.minCgpa}`);
-    if (s.arrearCount > drive.maxArrears) reasons.push(`Arrears ${s.arrearCount} > ${drive.maxArrears}`);
-    if (s.tenthMarks < drive.minTenth) reasons.push(`10th ${s.tenthMarks}% < ${drive.minTenth}%`);
-    if (s.twelfthMarks < drive.minTwelfth) reasons.push(`12th ${s.twelfthMarks}% < ${drive.minTwelfth}%`);
-    if (reasons.length > 0) {
-      notEligible.push({ regNo: s.registerNo, name: s.name, reason: reasons.join(', ') });
-    } else {
-      eligible.push(s.registerNo);
-    }
-  }
-  return { ...drive, eligibleStudents: eligible, notEligibleStudents: notEligible };
+function emptyStore(): DataStore {
+  return {
+    students: [],
+    departments: [...DEPARTMENTS],
+    faculty: [...FACULTY],
+    subjects: [...SUBJECTS],
+    books: BOOKS.map(b => ({ ...b })),
+    bookIssues: [],
+    libraryVisits: [],
+    scanEvents: [],
+    scanDevices: [...SCAN_DEVICES],
+    leaveRequests: [],
+    notifications: [],
+    auditLogs: [],
+    certificates: [],
+    drives: [],
+    timetable: [],
+    hostels: [...HOSTELS],
+    buses: [...BUSES],
+    exams: [],
+    assignments: [],
+    feeAccounts: [],
+    feePayments: [],
+    admissions: [],
+    inventory: [...INVENTORY],
+    maintenance: [...MAINTENANCE],
+    attendanceSessions: [],
+    research: [...RESEARCH],
+    events: [...EVENTS],
+    clubs: [...CLUBS],
+    institutionSettings: null,
+  };
 }
 
-function initData(): DataStore {
-  const students = generateStudents();
-  ensureArjun(students);
+let cache: DataStore = emptyStore();
 
-  const drives = PLACEMENT_DRIVES.map(d => computeEligibility(d, students));
-
-  const now = new Date();
-  const today = now.toISOString().slice(0, 10);
-  const scanEvents: ScanEvent[] = [
-    { id: 'SE1', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Transport', location: 'BUS-07', deviceId: 'SCAN-BUS-07', timestamp: `${today}T07:42:00`, action: 'BOARDING', details: 'Salem → College', status: 'success' },
-    { id: 'SE2', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Transport', location: 'BUS-07', deviceId: 'SCAN-BUS-07', timestamp: `${today}T08:37:00`, action: 'EXIT', details: 'College Campus', status: 'success' },
-    { id: 'SE3', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Campus Gate', location: 'Main Entrance', deviceId: 'SCAN-GATE-01', timestamp: `${today}T08:41:00`, action: 'CAMPUS ENTRY', status: 'success' },
-    { id: 'SE4', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Classroom', location: 'CSE Block, Room 301', deviceId: 'SCAN-CLASS-CSE', timestamp: `${today}T09:02:00`, action: 'ATTENDANCE', details: 'CS703 - AI', status: 'success' },
-    { id: 'SE5', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Library', location: 'Central Library', deviceId: 'SCAN-LIB-01', timestamp: `${today}T10:51:00`, action: 'ENTRY', status: 'success' },
-    { id: 'SE6', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Library', location: 'Central Library', deviceId: 'SCAN-LIB-01', timestamp: `${today}T11:34:00`, action: 'EXIT', details: '43m visit', status: 'success' },
-    { id: 'SE7', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Laboratory', location: 'Computer Lab-1', deviceId: 'SCAN-LAB-01', timestamp: `${today}T13:32:00`, action: 'LAB ATTENDANCE', details: 'CS803 - ML', status: 'success' },
-    { id: 'SE8', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Campus Gate', location: 'Main Entrance', deviceId: 'SCAN-GATE-01', timestamp: `${today}T16:12:00`, action: 'CAMPUS EXIT', status: 'success' },
-    { id: 'SE9', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Transport', location: 'BUS-07', deviceId: 'SCAN-BUS-07', timestamp: `${today}T16:18:00`, action: 'BOARDING', details: 'College → Salem', status: 'success' },
-    { id: 'SE10', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Transport', location: 'BUS-07', deviceId: 'SCAN-BUS-07', timestamp: `${today}T17:12:00`, action: 'EXIT', details: 'Main Bus Stand', status: 'success' },
-    { id: 'SE11', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Hostel', location: 'Block-A Entrance', deviceId: 'SCAN-HOSTEL-A01', timestamp: `${today}T19:18:00`, action: 'HOSTEL ENTRY', status: 'success' },
-    { id: 'SE12', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', module: 'Mess', location: 'Main Mess Hall', deviceId: 'SCAN-MESS-01', timestamp: `${today}T20:03:00`, action: 'DINNER', status: 'success' },
-  ];
-
-  const bookIssues: BookIssue[] = [
-    { id: 'BI001', bookId: 'BK001', bookTitle: 'Introduction to Algorithms', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', issueDate: '2026-07-20', dueDate: '2026-08-05', fine: 0, status: 'issued' },
-    { id: 'BI002', bookId: 'BK005', bookTitle: 'AI: A Modern Approach', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', issueDate: '2026-06-15', dueDate: '2026-06-30', returnDate: '2026-06-28', fine: 0, status: 'returned' },
-    { id: 'BI003', bookId: 'BK015', bookTitle: 'Clean Code', studentRegNo: 'TSAMS23CSE002', studentName: 'Karthik Raj', issueDate: '2026-07-25', dueDate: '2026-08-10', fine: 0, status: 'issued' },
-    { id: 'BI004', bookId: 'BK028', bookTitle: 'Hands-On ML', studentRegNo: 'TSAMS24AIDS001', studentName: 'Divya Lakshmi', issueDate: '2026-07-10', dueDate: '2026-07-25', returnDate: '2026-07-27', fine: 10, status: 'returned' },
-  ];
-
-  const libraryVisits: LibraryVisit[] = [
-    { id: 'LV1', studentRegNo: 'TSAMS23CSE001', studentName: 'Arjun Kumar', entryTime: `${today}T10:51:00`, exitTime: `${today}T11:34:00`, duration: '43m' },
-    { id: 'LV2', studentRegNo: 'TSAMS23CSE002', studentName: 'Karthik Raj', entryTime: `${today}T09:15:00`, exitTime: `${today}T10:00:00`, duration: '45m' },
-  ];
-
-  const notifications: Notification[] = [
-    { id: 'N1', title: 'Attendance Alert', message: 'Your attendance in CS703 is below 75%. Please attend upcoming classes.', type: 'attendance', date: '2026-08-04', read: false },
-    { id: 'N2', title: 'Placement Drive — InnovateX', message: 'InnovateX Technologies drive on Aug 25. Check eligibility and apply before Aug 20.', type: 'placement', date: '2026-08-03', read: false },
-    { id: 'N3', title: 'Exam Announcement', message: 'Semester VII internal exams scheduled from Aug 28-31. Check timetable.', type: 'exam', date: '2026-08-02', read: true },
-    { id: 'N4', title: 'Library Due Reminder', message: 'Your book "Introduction to Algorithms" is due on Aug 5. Please return on time.', type: 'library', date: '2026-08-01', read: false },
-    { id: 'N5', title: 'Fee Due', message: 'Semester VII tuition fee of ₹45,000 due by Aug 15.', type: 'fee', date: '2026-07-28', read: true },
-  ];
-
-  const auditLogs: AuditLog[] = [
-    { id: 'A1', user: 'admin', role: 'admin', action: 'Student 360 Viewed', module: 'Student 360', target: 'TSAMS23CSE001', timestamp: '2026-08-05T09:15:00' },
-    { id: 'A2', user: 'hr001', role: 'hr_placement', action: 'Placement Drive Published', module: 'Placement', target: 'InnovateX Technologies', timestamp: '2026-08-04T14:20:00' },
-    { id: 'A3', user: 'faculty001', role: 'faculty', action: 'Attendance Marked', module: 'Attendance', target: 'CSE-A-VII', timestamp: '2026-08-05T09:05:00' },
-    { id: 'A4', user: 'library001', role: 'librarian', action: 'Book Issued', module: 'Library', target: 'BK001 → TSAMS23CSE001', timestamp: '2026-07-20T10:30:00' },
-  ];
-
-  const leaveRequests: LeaveRequest[] = [
-    { id: 'LR1', requesterRegNo: 'TSAMS23CSE001', requesterName: 'Arjun Kumar', role: 'student', from: '2026-08-08', to: '2026-08-09', reason: 'Family function', status: 'pending', appliedDate: '2026-08-03' },
-    { id: 'LR2', requesterName: 'Dr. R. Senthil Kumar', role: 'faculty', from: '2026-08-10', to: '2026-08-10', reason: 'Conference attendance', status: 'approved', appliedDate: '2026-08-01' },
-  ];
-
-  const certificates: Certificate[] = [
-    { id: 'C1', studentRegNo: 'TSAMS23CSE001', type: 'Bonafide Certificate', status: 'ready', appliedDate: '2026-07-15' },
-    { id: 'C2', studentRegNo: 'TSAMS23CSE001', type: 'No Due Certificate', status: 'approved', appliedDate: '2026-07-20' },
-  ];
-
-  return { students, bookIssues, libraryVisits, scanEvents, leaveRequests, notifications, auditLogs, certificates, drives, timetable: seedTimetable };
-};
-
-const seedTimetable: TimetableSlot[] = (() => {
-  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const schedules: Array<[string, string, string, string]>[] = [
-    [['CS703', 'Artificial Intelligence', 'Dr. M. Priya', 'CSE-301'], ['CS801', 'Cloud Computing', 'Dr. R. Senthil Kumar', 'CSE-302'], ['CS803', 'Machine Learning', 'Dr. S. Arumugam', 'CSE-303'], ['Library', 'Library Hour', 'Central Library', 'Library']],
-    [['CS803', 'Machine Learning', 'Dr. S. Arumugam', 'ML LAB-1'], ['CS703', 'Artificial Intelligence', 'Dr. M. Priya', 'CSE-301'], ['CS801', 'Cloud Computing', 'Dr. R. Senthil Kumar', 'CSE-302'], ['CS804', 'Big Data Analytics', 'Prof. T. Suresh', 'CSE-304']],
-    [['CS801', 'Cloud Computing', 'Dr. R. Senthil Kumar', 'Cloud LAB'], ['CS703', 'Artificial Intelligence', 'Dr. M. Priya', 'CSE-301'], ['Seminar', 'Technical Seminar', 'Student Seminar Committee', 'Seminar Hall'], ['CS803', 'Machine Learning', 'Dr. S. Arumugam', 'CSE-303']],
-    [['CS804', 'Big Data Analytics', 'Prof. T. Suresh', 'CSE-304'], ['CS803', 'Machine Learning Lab', 'Dr. S. Arumugam', 'ML LAB-1'], ['CS701', 'Software Engineering', 'Prof. A. Venkatesh', 'CSE-302'], ['Library', 'Library Hour', 'Central Library', 'Library']],
-    [['CS703', 'Artificial Intelligence', 'Dr. M. Priya', 'AI LAB'], ['CS804', 'Big Data Analytics', 'Prof. T. Suresh', 'CSE-304'], ['CS801', 'Cloud Computing', 'Dr. R. Senthil Kumar', 'CSE-302'], ['Seminar', 'Department Seminar', 'Faculty Coordinator', 'Seminar Hall']],
-    [['CS703', 'Artificial Intelligence', 'Dr. M. Priya', 'CSE-301'], ['CS803', 'Machine Learning', 'Dr. S. Arumugam', 'CSE-303'], ['CS801', 'Cloud Computing', 'Dr. R. Senthil Kumar', 'CSE-302'], ['Library', 'Library Hour', 'Central Library', 'Library']],
-  ];
-  const periodTimes = ['09:00 - 09:50', '09:50 - 10:40', '10:40 - 11:30', '11:30 - 12:20', '01:00 - 01:50', '01:50 - 02:40', '02:40 - 03:30', '03:30 - 04:20'];
-  const slots: TimetableSlot[] = [];
-  schedules.forEach((daySchedule, dayIndex) => {
-    periodTimes.forEach((time, periodIndex) => {
-      const [code, subject, faculty, room] = daySchedule[periodIndex % daySchedule.length];
-      const lab = /lab/i.test(subject) || room.includes('LAB');
-      const type = code === 'Library' ? 'library' : code === 'Seminar' ? 'seminar' : lab ? 'laboratory' : 'regular';
-      slots.push({ day: days[dayIndex], period: periodIndex + 1, time, subject, subjectCode: code, faculty, room, departmentCode: 'CSE', year: 4, semester: 7, section: 'A', type });
-    });
-  });
-  return slots;
-})();
-
-let cache: DataStore | null = null;
-
-function load(): DataStore {
-  if (cache) return cache;
+export async function hydrateFromBackend(): Promise<void> {
   try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (raw) {
-      cache = JSON.parse(raw);
-      if (!cache!.timetable) cache!.timetable = seedTimetable;
-      return cache!;
-    }
+    localStorage.removeItem('smartams_data_v1');
+    localStorage.removeItem('smartams_auth_v1');
+  } catch {
+    // ignore storage errors
+  }
 
-  } catch {}
-  cache = initData();
-  save(cache);
-  return cache;
+  const data = await apiRequest<DataStore>('/api/v1/bootstrap');
+  cache = {
+    students: data.students ?? [],
+    departments: data.departments?.length ? data.departments : [...DEPARTMENTS],
+    faculty: data.faculty?.length ? data.faculty : [...FACULTY],
+    subjects: data.subjects?.length ? data.subjects : [...SUBJECTS],
+    books: data.books?.length ? data.books : BOOKS.map(b => ({ ...b })),
+    bookIssues: data.bookIssues ?? [],
+    libraryVisits: data.libraryVisits ?? [],
+    scanEvents: data.scanEvents ?? [],
+    scanDevices: data.scanDevices?.length ? data.scanDevices : [...SCAN_DEVICES],
+    leaveRequests: data.leaveRequests ?? [],
+    notifications: data.notifications ?? [],
+    auditLogs: data.auditLogs ?? [],
+    certificates: data.certificates ?? [],
+    drives: data.drives ?? [],
+    timetable: data.timetable ?? [],
+    hostels: data.hostels?.length ? data.hostels : [...HOSTELS],
+    buses: data.buses?.length ? data.buses : [...BUSES],
+    exams: data.exams ?? [],
+    assignments: data.assignments ?? [],
+    feeAccounts: data.feeAccounts ?? [],
+    feePayments: data.feePayments ?? [],
+    admissions: data.admissions ?? [],
+    inventory: data.inventory?.length ? data.inventory : [...INVENTORY],
+    maintenance: data.maintenance?.length ? data.maintenance : [...MAINTENANCE],
+    attendanceSessions: data.attendanceSessions ?? [],
+    research: data.research ?? [],
+    events: data.events ?? [],
+    clubs: data.clubs ?? [],
+    institutionSettings: data.institutionSettings ?? null,
+  };
+  staticData.DEPARTMENTS = cache.departments;
+  staticData.FACULTY = cache.faculty;
+  staticData.SUBJECTS = cache.subjects;
+  staticData.BOOKS = cache.books;
+  staticData.SCAN_DEVICES = cache.scanDevices;
+  staticData.HOSTELS = cache.hostels;
+  staticData.BUSES = cache.buses;
+  staticData.INVENTORY = cache.inventory;
+  staticData.MAINTENANCE = cache.maintenance;
 }
 
-function save(data: DataStore) {
-  cache = data;
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch {}
+export function resetStoreCache(): void {
+  cache = emptyStore();
+  staticData.DEPARTMENTS = DEPARTMENTS;
+  staticData.FACULTY = FACULTY;
+  staticData.SUBJECTS = SUBJECTS;
+  staticData.BOOKS = BOOKS;
+  staticData.SCAN_DEVICES = SCAN_DEVICES;
+  staticData.HOSTELS = HOSTELS;
+  staticData.BUSES = BUSES;
+  staticData.INVENTORY = INVENTORY;
+  staticData.MAINTENANCE = MAINTENANCE;
 }
 
 export const db = {
-  getStudents(): Student[] { return load().students; },
-  getStudent(regNo: string): Student | undefined { return load().students.find(s => s.registerNo === regNo); },
-  getTimetable(): TimetableSlot[] { return load().timetable ?? []; },
-  saveTimetable(slots: TimetableSlot[]) {
-    const d = load();
-    d.timetable = slots;
-    save(d);
-  },
+  getStudents(): Student[] { return cache.students; },
+  getStudent(regNo: string): Student | undefined { return cache.students.find(s => s.registerNo === regNo); },
+  getDepartments(): Department[] { return cache.departments; },
+  getFaculty(): Faculty[] { return cache.faculty; },
+  getSubjects(): Subject[] { return cache.subjects; },
+  getTimetable(): TimetableSlot[] { return cache.timetable ?? []; },
+  saveTimetable(slots: TimetableSlot[]) { cache.timetable = slots; },
+
   updateStudent(regNo: string, patch: Partial<Student>) {
-    const d = load();
-    const s = d.students.find(x => x.registerNo === regNo);
+    const s = cache.students.find(x => x.registerNo === regNo);
     if (s) Object.assign(s, patch);
-    save(d);
-  },
-  addStudent(student: Student) {
-    const d = load();
-    d.students.push(student);
-    save(d);
   },
 
-  getDrives(): PlacementDrive[] { return load().drives; },
-  getDrive(id: string): PlacementDrive | undefined { return load().drives.find(d => d.id === id); },
-  saveDrive(drive: PlacementDrive) {
-    const d = load();
-    const idx = d.drives.findIndex(x => x.id === drive.id);
-    const computed = computeEligibility(drive, d.students);
-    if (idx >= 0) d.drives[idx] = computed; else d.drives.push(computed);
-    save(d);
+  async saveStudentUpdate(regNo: string, patch: Partial<Student>): Promise<Student> {
+    const updated = await apiRequest<Student>(`/api/v1/students/${encodeURIComponent(regNo)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    const idx = cache.students.findIndex(s => s.registerNo === updated.registerNo);
+    if (idx >= 0) cache.students[idx] = updated;
+    return updated;
   },
 
-  getScanEvents(): ScanEvent[] { return load().scanEvents; },
-  addScanEvent(ev: ScanEvent) {
-    const d = load();
-    d.scanEvents.unshift(ev);
-    save(d);
+  async createStudent(payload: {
+    name: string; departmentCode: string; section: string;
+    cgpa: number; attendance: number; phone: string; email: string;
+  }): Promise<Student> {
+    const created = await apiRequest<Student>('/api/v1/students', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.students.push(created);
+    return created;
   },
 
-  getBookIssues(): BookIssue[] { return load().bookIssues; },
-  addBookIssue(issue: BookIssue) {
-    const d = load();
-    d.bookIssues.unshift(issue);
-    save(d);
-  },
-  returnBook(issueId: string) {
-    const d = load();
-    const issue = d.bookIssues.find(i => i.id === issueId);
-    if (issue) { issue.returnDate = new Date().toISOString().slice(0, 10); issue.status = 'returned'; }
-    save(d);
+  async deactivateCard(regNo: string): Promise<Student> {
+    const updated = await apiRequest<Student>(`/api/v1/students/${encodeURIComponent(regNo)}/card/deactivate`, {
+      method: 'POST',
+    });
+    const idx = cache.students.findIndex(s => s.registerNo === updated.registerNo);
+    if (idx >= 0) cache.students[idx] = updated;
+    return updated;
   },
 
-  getLibraryVisits(): LibraryVisit[] { return load().libraryVisits; },
-  addLibraryVisit(visit: LibraryVisit) {
-    const d = load();
-    d.libraryVisits.unshift(visit);
-    save(d);
+  async replaceCard(regNo: string): Promise<Student> {
+    const updated = await apiRequest<Student>(`/api/v1/students/${encodeURIComponent(regNo)}/card/replace`, {
+      method: 'POST',
+    });
+    const idx = cache.students.findIndex(s => s.registerNo === updated.registerNo);
+    if (idx >= 0) cache.students[idx] = updated;
+    return updated;
   },
 
-  getLeaveRequests(): LeaveRequest[] { return load().leaveRequests; },
-  addLeaveRequest(lr: LeaveRequest) {
-    const d = load();
-    d.leaveRequests.unshift(lr);
-    save(d);
-  },
-  updateLeaveStatus(id: string, status: 'approved' | 'rejected') {
-    const d = load();
-    const lr = d.leaveRequests.find(x => x.id === id);
-    if (lr) lr.status = status;
-    save(d);
+  async createFaculty(payload: Omit<Faculty, 'id' | 'joinDate'>): Promise<Faculty> {
+    const created = await apiRequest<Faculty>('/api/v1/faculty', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.faculty.push(created);
+    return created;
   },
 
-  getNotifications(): Notification[] { return load().notifications; },
-  markNotificationRead(id: string) {
-    const d = load();
-    const n = d.notifications.find(x => x.id === id);
-    if (n) n.read = true;
-    save(d);
-  },
-  markAllRead() {
-    const d = load();
-    d.notifications.forEach(n => n.read = true);
-    save(d);
+  async deleteFaculty(id: string): Promise<void> {
+    await apiRequest(`/api/v1/faculty/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    cache.faculty = cache.faculty.filter(f => f.id !== id);
+    staticData.FACULTY = cache.faculty;
   },
 
-  getAuditLogs(): AuditLog[] { return load().auditLogs; },
+  async createSubject(payload: Subject): Promise<Subject> {
+    const created = await apiRequest<Subject>('/api/v1/subjects', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.subjects.push(created);
+    return created;
+  },
+
+  async createTimetableSlot(payload: Omit<TimetableSlot, 'id'>): Promise<TimetableSlot> {
+    const created = await apiRequest<TimetableSlot>('/api/v1/timetable/slots', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.timetable.push(created);
+    return created;
+  },
+
+  async deleteTimetableSlot(slotId: number): Promise<void> {
+    await apiRequest(`/api/v1/timetable/slots/${slotId}`, { method: 'DELETE' });
+    cache.timetable = cache.timetable.filter(s => s.id !== slotId);
+  },
+
+  getAttendanceSessions(): AttendanceSession[] { return cache.attendanceSessions; },
+  async startAttendanceSession(payload: {
+    departmentCode: string; year: number; semester: number; section: string; subjectCode: string; period: number;
+  }): Promise<AttendanceSession> {
+    const sess = await apiRequest<AttendanceSession>('/api/v1/attendance/sessions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.attendanceSessions.unshift(sess);
+    return sess;
+  },
+  async markAttendance(sessionId: string, tokenOrReg: string, status: 'present' | 'absent' | 'late', markedVia: 'qr' | 'manual'): Promise<AttendanceSession> {
+    const sess = await apiRequest<AttendanceSession>(`/api/v1/attendance/sessions/${encodeURIComponent(sessionId)}/mark`, {
+      method: 'POST',
+      body: JSON.stringify({ tokenOrReg, status, markedVia }),
+    });
+    const idx = cache.attendanceSessions.findIndex(s => s.id === sessionId);
+    if (idx >= 0) cache.attendanceSessions[idx] = sess;
+    return sess;
+  },
+  async endAttendanceSession(sessionId: string): Promise<AttendanceSession> {
+    const sess = await apiRequest<AttendanceSession>(`/api/v1/attendance/sessions/${encodeURIComponent(sessionId)}/end`, {
+      method: 'POST',
+    });
+    await hydrateFromBackend();
+    return sess;
+  },
+
+  getExams(): ExamSchedule[] { return cache.exams; },
+  async createExam(payload: Omit<ExamSchedule, 'id' | 'status'>): Promise<ExamSchedule> {
+    const created = await apiRequest<ExamSchedule>('/api/v1/exams', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.exams.push(created);
+    return created;
+  },
+  async upsertMarks(payload: {
+    studentRegNo: string; semester: number; subjectCode: string; subjectName: string;
+    credits: number; internal: number; external: number;
+  }): Promise<Student> {
+    const updated = await apiRequest<Student>('/api/v1/results/marks', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    const idx = cache.students.findIndex(s => s.registerNo === updated.registerNo);
+    if (idx >= 0) cache.students[idx] = updated;
+    return updated;
+  },
+
+  getAssignments(): Assignment[] { return cache.assignments; },
+  async createAssignment(payload: {
+    title: string; subject: string; departmentCode: string; semester: number; section: string; dueDate: string; maxMarks: number; description?: string;
+  }): Promise<Assignment> {
+    const created = await apiRequest<Assignment>('/api/v1/assignments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.assignments.push(created);
+    return created;
+  },
+  async submitAssignment(assignmentId: string): Promise<Assignment> {
+    const updated = await apiRequest<Assignment>(`/api/v1/assignments/${encodeURIComponent(assignmentId)}/submit`, {
+      method: 'POST',
+    });
+    const idx = cache.assignments.findIndex(a => a.id === assignmentId);
+    if (idx >= 0) cache.assignments[idx] = updated;
+    return updated;
+  },
+
+  getDrives(): PlacementDrive[] { return cache.drives; },
+  getDrive(id: string): PlacementDrive | undefined { return cache.drives.find(d => d.id === id); },
+  async createDrive(payload: Omit<PlacementDrive, 'id' | 'eligibleStudents' | 'notEligibleStudents' | 'applicants'>): Promise<PlacementDrive> {
+    const created = await apiRequest<PlacementDrive>('/api/v1/drives', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.drives.unshift(created);
+    return created;
+  },
+
+  getScanEvents(): ScanEvent[] { return cache.scanEvents; },
+  async recordSmartScan(payload: {
+    tokenOrReg: string; module: string; location: string; deviceId: string; action: string;
+  }): Promise<ScanEvent> {
+    const ev = await apiRequest<ScanEvent>('/api/v1/smart-id/scan', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.scanEvents.unshift(ev);
+    return ev;
+  },
+
+  getBooks(): Book[] { return cache.books; },
+  async addBook(payload: { title: string; author: string; isbn: string; category: string; copies: number; shelf: string }): Promise<Book> {
+    const created = await apiRequest<Book>('/api/v1/books', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.books.push(created);
+    return created;
+  },
+  getBookIssues(): BookIssue[] { return cache.bookIssues; },
+  async issueBook(bookId: string, studentRegNo: string): Promise<BookIssue> {
+    const issue = await apiRequest<BookIssue>('/api/v1/library/issues', {
+      method: 'POST',
+      body: JSON.stringify({ bookId, studentRegNo }),
+    });
+    cache.bookIssues.unshift(issue);
+    const book = cache.books.find(b => b.id === bookId);
+    if (book && book.available > 0) book.available -= 1;
+    return issue;
+  },
+  async returnBook(issueId: string): Promise<BookIssue> {
+    const updated = await apiRequest<BookIssue>(`/api/v1/library/issues/${encodeURIComponent(issueId)}/return`, {
+      method: 'POST',
+    });
+    const idx = cache.bookIssues.findIndex(i => i.id === issueId);
+    if (idx >= 0) cache.bookIssues[idx] = updated;
+    const book = cache.books.find(b => b.id === updated.bookId);
+    if (book && book.available < book.copies) book.available += 1;
+    return updated;
+  },
+
+  getLibraryVisits(): LibraryVisit[] { return cache.libraryVisits; },
+  getLeaveRequests(): LeaveRequest[] { return cache.leaveRequests; },
+  async applyLeave(payload: { from: string; to: string; reason: string }): Promise<LeaveRequest> {
+    const created = await apiRequest<LeaveRequest>('/api/v1/leaves', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.leaveRequests.unshift(created);
+    return created;
+  },
+  async updateLeaveStatus(id: string, status: 'approved' | 'rejected'): Promise<LeaveRequest> {
+    const updated = await apiRequest<LeaveRequest>(`/api/v1/leaves/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    const idx = cache.leaveRequests.findIndex(l => l.id === id);
+    if (idx >= 0) cache.leaveRequests[idx] = updated;
+    return updated;
+  },
+
+  getFeeAccounts(): FeeAccount[] { return cache.feeAccounts; },
+  getFeePayments(): FeePayment[] { return cache.feePayments; },
+  async payFee(regNo: string, payload: { component: FeePayment['component']; amount: number; mode: string }): Promise<FeeAccount> {
+    const updated = await apiRequest<FeeAccount>(`/api/v1/fees/${encodeURIComponent(regNo)}/pay`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    await hydrateFromBackend();
+    return updated;
+  },
+
+  getHostels(): Hostel[] { return cache.hostels; },
+  async allocateHostel(studentRegNo: string, block: string, room: string): Promise<Hostel> {
+    const updated = await apiRequest<Hostel>('/api/v1/hostel/allocate', {
+      method: 'POST',
+      body: JSON.stringify({ studentRegNo, block, room }),
+    });
+    await hydrateFromBackend();
+    return updated;
+  },
+
+  getBuses(): Bus[] { return cache.buses; },
+  async assignBus(studentRegNo: string, busNo: string, stop: string): Promise<Bus> {
+    const updated = await apiRequest<Bus>('/api/v1/transport/assign', {
+      method: 'POST',
+      body: JSON.stringify({ studentRegNo, busNo, stop }),
+    });
+    await hydrateFromBackend();
+    return updated;
+  },
+
+  getAdmissions(): AdmissionApplication[] { return cache.admissions; },
+  async createAdmission(payload: Omit<AdmissionApplication, 'id' | 'status' | 'appliedDate'>): Promise<AdmissionApplication> {
+    const created = await apiRequest<AdmissionApplication>('/api/v1/admissions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.admissions.unshift(created);
+    return created;
+  },
+  async updateAdmissionStatus(id: string, status: AdmissionApplication['status']): Promise<AdmissionApplication> {
+    const updated = await apiRequest<AdmissionApplication>(`/api/v1/admissions/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    const idx = cache.admissions.findIndex(a => a.id === id);
+    if (idx >= 0) cache.admissions[idx] = updated;
+    return updated;
+  },
+
+  getInventory(): InventoryItem[] { return cache.inventory; },
+  async addInventory(payload: Omit<InventoryItem, 'id'>): Promise<InventoryItem> {
+    const created = await apiRequest<InventoryItem>('/api/v1/inventory', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.inventory.push(created);
+    return created;
+  },
+
+  getMaintenance(): MaintenanceRequest[] { return cache.maintenance; },
+  async createMaintenance(payload: { category: string; description: string; location: string }): Promise<MaintenanceRequest> {
+    const created = await apiRequest<MaintenanceRequest>('/api/v1/maintenance', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.maintenance.unshift(created);
+    return created;
+  },
+  async updateMaintenanceStatus(id: string, status: MaintenanceRequest['status'], assignedTo?: string): Promise<MaintenanceRequest> {
+    const updated = await apiRequest<MaintenanceRequest>(`/api/v1/maintenance/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, assignedTo }),
+    });
+    const idx = cache.maintenance.findIndex(m => m.id === id);
+    if (idx >= 0) cache.maintenance[idx] = updated;
+    return updated;
+  },
+
+  getNotifications(): Notification[] { return cache.notifications; },
+  async refreshNotifications(): Promise<Notification[]> {
+    const list = await apiRequest<Notification[]>('/api/v1/notifications');
+    cache.notifications = list;
+    return list;
+  },
+  async createNotification(payload: {
+    title: string; message: string; type: string;
+    targetRole?: string; targetRegNo?: string; departmentCode?: string; priority?: 'normal' | 'high';
+  }): Promise<Notification> {
+    const created = await apiRequest<Notification>('/api/v1/notifications', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.notifications.unshift(created);
+    return created;
+  },
+  async markNotificationRead(id: string): Promise<Notification> {
+    const updated = await apiRequest<Notification>(`/api/v1/notifications/${encodeURIComponent(id)}/read`, {
+      method: 'PATCH',
+    });
+    const idx = cache.notifications.findIndex(n => n.id === id);
+    if (idx >= 0) cache.notifications[idx] = updated;
+    return updated;
+  },
+  async markAllRead(): Promise<void> {
+    cache.notifications.forEach(n => { n.read = true; });
+    await apiRequest('/api/v1/notifications/read-all', { method: 'POST' });
+  },
+
+  getResearch(): ResearchItem[] { return cache.research; },
+  async createResearch(payload: {
+    title: string; type: 'Publication' | 'Patent' | 'Project'; author: string; departmentCode: string; year: number;
+  }): Promise<ResearchItem> {
+    const created = await apiRequest<ResearchItem>('/api/v1/research', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.research.unshift(created);
+    return created;
+  },
+
+  getEvents(): Event[] { return cache.events; },
+  async createEvent(payload: {
+    title: string; type: string; date: string; venue: string; description: string; organizer: string; status?: 'upcoming' | 'completed';
+  }): Promise<Event> {
+    const created = await apiRequest<Event>('/api/v1/events', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.events.unshift(created);
+    return created;
+  },
+  async registerEvent(eventId: string): Promise<Event> {
+    const updated = await apiRequest<Event>(`/api/v1/events/${encodeURIComponent(eventId)}/register`, { method: 'POST' });
+    const idx = cache.events.findIndex(e => e.id === eventId);
+    if (idx >= 0) cache.events[idx] = updated;
+    return updated;
+  },
+  async unregisterEvent(eventId: string): Promise<Event> {
+    const updated = await apiRequest<Event>(`/api/v1/events/${encodeURIComponent(eventId)}/register`, { method: 'DELETE' });
+    const idx = cache.events.findIndex(e => e.id === eventId);
+    if (idx >= 0) cache.events[idx] = updated;
+    return updated;
+  },
+
+  getClubs(): Club[] { return cache.clubs; },
+  async createClub(payload: {
+    name: string; category: string; coordinator: string; description: string;
+  }): Promise<Club> {
+    const created = await apiRequest<Club>('/api/v1/clubs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    cache.clubs.push(created);
+    return created;
+  },
+  async joinClub(clubId: string): Promise<Club> {
+    const updated = await apiRequest<Club>(`/api/v1/clubs/${encodeURIComponent(clubId)}/join`, { method: 'POST' });
+    const idx = cache.clubs.findIndex(c => c.id === clubId);
+    if (idx >= 0) cache.clubs[idx] = updated;
+    return updated;
+  },
+  async leaveClub(clubId: string): Promise<Club> {
+    const updated = await apiRequest<Club>(`/api/v1/clubs/${encodeURIComponent(clubId)}/join`, { method: 'DELETE' });
+    const idx = cache.clubs.findIndex(c => c.id === clubId);
+    if (idx >= 0) cache.clubs[idx] = updated;
+    return updated;
+  },
+
+  getInstitutionSettings(): InstitutionSettings | null { return cache.institutionSettings; },
+  async updateInstitutionSettings(payload: {
+    institutionName: string; academicYear: string; currentSemesterMode: 'odd' | 'even'; attendanceThresholdPct: number;
+  }): Promise<InstitutionSettings> {
+    const updated = await apiRequest<InstitutionSettings>('/api/v1/settings/institution', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    cache.institutionSettings = updated;
+    return updated;
+  },
+
+  getAuditLogs(): AuditLog[] { return cache.auditLogs; },
   addAuditLog(log: Omit<AuditLog, 'id' | 'timestamp'>) {
-    const d = load();
-    d.auditLogs.unshift({ ...log, id: `A${d.auditLogs.length + 1}`, timestamp: new Date().toISOString() });
-    save(d);
+    const optimistic: AuditLog = { ...log, id: `A${Date.now()}`, timestamp: new Date().toISOString() };
+    cache.auditLogs.unshift(optimistic);
+    void apiRequest('/api/v1/audit-logs', {
+      method: 'POST',
+      body: JSON.stringify({ action: log.action, module: log.module, target: log.target }),
+    }).catch(() => {});
   },
 
-  getCertificates(): Certificate[] { return load().certificates; },
-  addCertificate(cert: Certificate) {
-    const d = load();
-    d.certificates.unshift(cert);
-    save(d);
+  getCertificates(): Certificate[] { return cache.certificates; },
+  async applyCertificate(type: string): Promise<Certificate> {
+    const cert = await apiRequest<Certificate>('/api/v1/certificates', {
+      method: 'POST',
+      body: JSON.stringify({ type }),
+    });
+    cache.certificates.unshift(cert);
+    return cert;
+  },
+  async updateCertificateStatus(certId: string, status: Certificate['status']): Promise<Certificate> {
+    const cert = await apiRequest<Certificate>(`/api/v1/certificates/${encodeURIComponent(certId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    const idx = cache.certificates.findIndex(c => c.id === certId);
+    if (idx >= 0) cache.certificates[idx] = cert;
+    return cert;
   },
 
-  reset() {
-    cache = null;
-    localStorage.removeItem(STORE_KEY);
-    load();
+  async reset() {
+    await hydrateFromBackend();
+  },
+
+  ai: {
+    getFacultyConstraints(departmentCode?: string) {
+      const qs = departmentCode ? `?departmentCode=${encodeURIComponent(departmentCode)}` : '';
+      return apiRequest<any[]>(`/api/v1/ai/workload/constraints${qs}`);
+    },
+    updateFacultyConstraint(facultyId: string, payload: {
+      maxWeeklyHours: number; minWeeklyHours: number; preferredSubjects: string[]; unavailableSlots: string[];
+    }) {
+      return apiRequest<any>(`/api/v1/ai/workload/constraints/${encodeURIComponent(facultyId)}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+    },
+    optimizeWorkload(payload: { departmentCode: string; sections: string[]; semester?: number | null; saveRun?: boolean }) {
+      return apiRequest<any>('/api/v1/ai/workload/optimize', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+    getCampusRooms() {
+      return apiRequest<any[]>('/api/v1/ai/timetable/rooms');
+    },
+    async generateTimetable(payload: {
+      departmentCode: string; year: number; semester: number; section: string;
+      courses?: any[]; studentCount?: number | null; saveToDb?: boolean;
+    }) {
+      const res = await apiRequest<any>('/api/v1/ai/timetable/generate', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (payload.saveToDb !== false && res.status !== 'INFEASIBLE') {
+        await hydrateFromBackend();
+      }
+      return res;
+    },
+    getCoSubjects() {
+      return apiRequest<any[]>('/api/v1/ai/co-attainment/subjects');
+    },
+    analyzeCoAttainment(payload: {
+      subjectCode: string; targetThresholdPct?: number; directWeight?: number;
+      indirectWeight?: number; internalWeight?: number; externalWeight?: number;
+      indirectAttainmentPct?: number; level1Cutoff?: number; level2Cutoff?: number; level3Cutoff?: number;
+    }) {
+      return apiRequest<any>('/api/v1/ai/co-attainment/analyze', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    },
+    getStudentPrediction(regNo: string, conductedClasses?: number, remainingClasses?: number) {
+      const params = new URLSearchParams();
+      if (conductedClasses !== undefined) params.set('conducted_classes', String(conductedClasses));
+      if (remainingClasses !== undefined) params.set('remaining_classes', String(remainingClasses));
+      const qs = params.toString();
+      return apiRequest<any>(
+        `/api/v1/ai/predictions/student/${encodeURIComponent(regNo)}${qs ? `?${qs}` : ''}`,
+      );
+    },
+    getCohortPredictions(departmentCode?: string, limit = 60) {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (departmentCode) params.set('departmentCode', departmentCode);
+      return apiRequest<any>(`/api/v1/ai/predictions/cohort?${params.toString()}`);
+    },
+    getLibraryRecommendations(regNo: string, topN = 6) {
+      return apiRequest<any>(`/api/v1/ai/library/recommendations/${encodeURIComponent(regNo)}?top_n=${topN}`);
+    },
+  },
+
+  analytics: {
+    getDashboard(departmentCode?: string) {
+      const qs = departmentCode ? `?departmentCode=${encodeURIComponent(departmentCode)}` : '';
+      return apiRequest<any>(`/api/v1/analytics/dashboard${qs}`);
+    },
+    getAcademics(params?: { departmentCode?: string; semester?: number; page?: number; pageSize?: number }) {
+      const p = new URLSearchParams();
+      if (params?.departmentCode) p.set('departmentCode', params.departmentCode);
+      if (params?.semester) p.set('semester', String(params.semester));
+      if (params?.page) p.set('page', String(params.page));
+      if (params?.pageSize) p.set('pageSize', String(params.pageSize));
+      const qs = p.toString();
+      return apiRequest<any>(`/api/v1/analytics/academics${qs ? `?${qs}` : ''}`);
+    },
+    getAttendance(params?: { departmentCode?: string; semester?: number; page?: number; pageSize?: number }) {
+      const p = new URLSearchParams();
+      if (params?.departmentCode) p.set('departmentCode', params.departmentCode);
+      if (params?.semester) p.set('semester', String(params.semester));
+      if (params?.page) p.set('page', String(params.page));
+      if (params?.pageSize) p.set('pageSize', String(params.pageSize));
+      const qs = p.toString();
+      return apiRequest<any>(`/api/v1/analytics/attendance${qs ? `?${qs}` : ''}`);
+    },
+    getWorkload(params?: { departmentCode?: string; page?: number; pageSize?: number }) {
+      const p = new URLSearchParams();
+      if (params?.departmentCode) p.set('departmentCode', params.departmentCode);
+      if (params?.page) p.set('page', String(params.page));
+      if (params?.pageSize) p.set('pageSize', String(params.pageSize));
+      const qs = p.toString();
+      return apiRequest<any>(`/api/v1/analytics/workload${qs ? `?${qs}` : ''}`);
+    },
+    getCoAttainment(params?: { departmentCode?: string; page?: number; pageSize?: number }) {
+      const p = new URLSearchParams();
+      if (params?.departmentCode) p.set('departmentCode', params.departmentCode);
+      if (params?.page) p.set('page', String(params.page));
+      if (params?.pageSize) p.set('pageSize', String(params.pageSize));
+      const qs = p.toString();
+      return apiRequest<any>(`/api/v1/analytics/co-attainment${qs ? `?${qs}` : ''}`);
+    },
+    getFees(params?: { departmentCode?: string; page?: number; pageSize?: number }) {
+      const p = new URLSearchParams();
+      if (params?.departmentCode) p.set('departmentCode', params.departmentCode);
+      if (params?.page) p.set('page', String(params.page));
+      if (params?.pageSize) p.set('pageSize', String(params.pageSize));
+      const qs = p.toString();
+      return apiRequest<any>(`/api/v1/analytics/fees${qs ? `?${qs}` : ''}`);
+    },
+  },
+
+  reports: {
+    getCatalog() {
+      return apiRequest<Array<{ id: string; title: string; description: string }>>('/api/v1/reports/catalog');
+    },
+    downloadReport(reportType: string, format: 'xlsx' | 'pdf' | 'csv', departmentCode?: string, semester?: number) {
+      const p = new URLSearchParams({ reportType, format });
+      if (departmentCode) p.set('departmentCode', departmentCode);
+      if (semester) p.set('semester', String(semester));
+      return apiDownload(`/api/v1/reports/export?${p.toString()}`, `${reportType}.${format}`);
+    },
   },
 };
-
-export function login(username: string, password: string): User | null {
-  const user = DEMO_USERS.find(u => u.username === username && u.password === password && u.role !== 'student');
-  if (user) {
-    localStorage.setItem(AUTH_KEY, JSON.stringify({ id: user.id, username: user.username, role: user.role, name: user.name, email: user.email, linkedStudentRegNo: user.linkedStudentRegNo, departmentCode: user.departmentCode, avatarColor: user.avatarColor }));
-    return user;
-  }
-  return null;
-}
-
-async function sha256(value: string): Promise<string> {
-  const bytes = new TextEncoder().encode(value);
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-export async function loginStudent(registrationNumber: string, password: string): Promise<User | null> {
-  const normalizedRegNo = registrationNumber.trim().toUpperCase();
-  const user = DEMO_USERS.find(candidate =>
-    candidate.role === 'student'
-    && candidate.linkedStudentRegNo?.toUpperCase() === normalizedRegNo
-    && Boolean(candidate.passwordHash),
-  );
-  if (!user?.linkedStudentRegNo || !user.passwordHash) return null;
-
-  const hash = await sha256(`SMARTAMS-STUDENT::${password}::${user.linkedStudentRegNo}`);
-  if (hash !== user.passwordHash) return null;
-
-  localStorage.setItem(AUTH_KEY, JSON.stringify({ id: user.id, username: user.username, role: user.role, name: user.name, email: user.email, linkedStudentRegNo: user.linkedStudentRegNo, departmentCode: user.departmentCode, avatarColor: user.avatarColor }));
-  return user;
-}
-
-export function getCurrentUser(): Omit<User, 'password'> | null {
-  try {
-    const raw = localStorage.getItem(AUTH_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch { return null; }
-}
-
-export function logout() {
-  localStorage.removeItem(AUTH_KEY);
-}
 
 export function hasAccess(role: Role, ...allowed: Role[]): boolean {
   return allowed.includes(role);
@@ -315,5 +731,5 @@ export function hasAccess(role: Role, ...allowed: Role[]): boolean {
 export const staticData = {
   DEPARTMENTS, FACULTY, SUBJECTS, BOOKS, COMPANIES, HOSTELS, BUSES,
   EVENTS, CLUBS, SPORTS, RESEARCH, NEWS, TESTIMONIALS, SCAN_DEVICES,
-  INVENTORY, MAINTENANCE, FACILITIES, DEMO_USERS,
+  INVENTORY, MAINTENANCE, FACILITIES,
 };

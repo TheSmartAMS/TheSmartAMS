@@ -67,10 +67,10 @@ export function PublicLayout({ children }: { children: ReactNode }) {
                 </Link>
               ))}
               <div className="relative group">
-                <button className="px-3 py-2 text-sm font-medium rounded-lg text-navy-700 hover:bg-gray-50 flex items-center gap-1">
+                <button type="button" aria-haspopup="true" className="px-3 py-2 text-sm font-medium rounded-lg text-navy-700 hover:bg-gray-50 flex items-center gap-1">
                   More <ChevronRight className="w-3 h-3 rotate-90" />
                 </button>
-                <div className="absolute right-0 top-full pt-2 hidden group-hover:block">
+                <div className="absolute right-0 top-full pt-2 hidden group-hover:block group-focus-within:block">
                   <div className="bg-white rounded-xl shadow-lg border border-gray-100 p-2 w-48 columns-2 gap-1">
                     {NAV_LINKS.slice(10).map(link => (
                       <Link key={link.path} to={link.path} className={`block px-3 py-1.5 text-sm rounded-lg ${location.pathname === link.path ? 'text-royal-600 bg-royal-50' : 'text-navy-700 hover:bg-gray-50'}`}>
@@ -84,7 +84,13 @@ export function PublicLayout({ children }: { children: ReactNode }) {
 
             <div className="flex items-center gap-2">
               <Link to="/login"><Button size="sm" variant="primary">Institution Login</Button></Link>
-              <button className="lg:hidden p-2 rounded-lg hover:bg-gray-100" onClick={() => setMenuOpen(!menuOpen)}>
+              <button
+                type="button"
+                aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+                aria-expanded={menuOpen}
+                className="lg:hidden p-2 rounded-lg hover:bg-gray-100"
+                onClick={() => setMenuOpen(!menuOpen)}
+              >
                 {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
               </button>
             </div>

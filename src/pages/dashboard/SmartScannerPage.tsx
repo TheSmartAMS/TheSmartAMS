@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { Html5Qrcode } from 'html5-qrcode';
 import {
-  QrCode, Camera, CameraOff, SwitchCamera, Keyboard, Play, StopCircle,
+  QrCode, Camera, CameraOff, Keyboard, Play, StopCircle,
   MapPin, Clock, CheckCircle2, AlertCircle, Activity, Monitor, RefreshCw,
-  ScanLine, UserCheck,
+  ScanLine,
 } from 'lucide-react';
 import { Card, Badge, Button, Select, Input, SectionHeader, StatCard, EmptyState, Avatar } from '@/components/ui';
 import { useToast } from '@/context/ToastContext';
@@ -48,120 +49,100 @@ export function SmartScannerPage() {
   const [cameraError, setCameraError] = useState('');
   const [manualReg, setManualReg] = useState('');
   const [recentScans, setRecentScans] = useState<ScanEvent[]>(db.getScanEvents().slice(0, 8));
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
+  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const lastDecodedRef = useRef<{ text: string; time: number }>({ text: '', time: 0 });
   const scanLineRef = useRef<HTMLDivElement>(null);
 
   const deviceId = SCAN_DEVICES_MAP[location];
   const actions = ACTIONS_BY_LOCATION[location] || ['SCAN'];
 
-  const stopCamera = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(t => t.stop());
-      streamRef.current = null;
+  const stopCamera = useCallback(async () => {
+    if (scannerRef.current) {
+      try {
+        if (scannerRef.current.isScanning) {
+          await scannerRef.current.stop();
+        }
+        scannerRef.current.clear();
+      } catch {
+        // ignore cleanup errors
+      }
+      scannerRef.current = null;
     }
     setCameraActive(false);
     setScanning(false);
   }, []);
 
-  const startCamera = async () => {
-    setCameraError('');
+  const recordScan = async (regOrToken: string): Promise<ScanEvent | null> => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
-        audio: false,
+      const ev = await db.recordSmartScan({
+        tokenOrReg: regOrToken,
+        module: location,
+        location,
+        deviceId,
+        action: actions[0],
       });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play();
+      setRecentScans(prev => [ev, ...prev].slice(0, 8));
+      if (ev.status === 'invalid') {
+        show('error', ev.details === 'Card deactivated' ? `Card deactivated for ${ev.studentName}.` : `Invalid Smart ID: ${regOrToken}.`);
+      } else if (ev.status === 'duplicate') {
+        show('warning', `ATTENDANCE ALREADY RECORDED for ${ev.studentName} at ${location}.`);
+      } else {
+        show('success', `Scan successful: ${ev.studentName} (${ev.studentRegNo}) — ${ev.action} at ${location}`);
       }
-      setCameraActive(true);
-      show('success', 'Camera started. Point at a SMART ID QR code to scan.');
+      return ev;
     } catch (err: any) {
-      setCameraError(err?.message || 'Camera access denied. Use Simulate Scan or Manual Entry.');
-      show('error', 'Camera access denied. Use Simulate Scan or Manual Entry instead.');
+      show('error', err?.message || 'Failed to verify scan.');
+      return null;
+    }
+  };
+
+  const startCamera = async (mode: 'environment' | 'user' = facingMode) => {
+    setCameraError('');
+    await stopCamera();
+    try {
+      const qr = new Html5Qrcode('smartams-qr-reader');
+      scannerRef.current = qr;
+      setCameraActive(true);
+      setScanning(true);
+      await qr.start(
+        { facingMode: mode },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        (decodedText) => {
+          const nowMs = Date.now();
+          if (lastDecodedRef.current.text === decodedText && nowMs - lastDecodedRef.current.time < 3000) {
+            return;
+          }
+          lastDecodedRef.current = { text: decodedText, time: nowMs };
+          void recordScan(decodedText);
+        },
+        () => {
+          // ignore per-frame decode misses
+        },
+      );
+      show('success', 'Live QR scanner started. Point camera at a SMART ID QR code.');
+    } catch (err: any) {
+      await stopCamera();
+      setCameraError(err?.message || 'Camera access denied or unavailable. Use Simulate Scan or Manual Entry.');
+      show('error', 'Camera access denied or unavailable. Use Simulate Scan or Manual Entry instead.');
     }
   };
 
   useEffect(() => {
-    return () => stopCamera();
-  }, [stopCamera]);
-
-  const recordScan = (regNo: string): ScanEvent | null => {
-    const student = db.getStudents().find(s => s.registerNo === regNo);
-    if (!student) {
-      const ev: ScanEvent = {
-        id: `SE${Date.now()}`,
-        studentRegNo: regNo,
-        studentName: 'Unknown',
-        module: location,
-        location: location,
-        deviceId,
-        timestamp: new Date().toISOString(),
-        action: actions[0],
-        status: 'invalid',
-      };
-      db.addScanEvent(ev);
-      setRecentScans(prev => [ev, ...prev].slice(0, 8));
-      db.addAuditLog({ user: user?.username || '', role: user?.role || 'admin', action: 'Smart Scan — Invalid ID', module: location, target: regNo });
-      show('error', `Invalid ID: ${regNo}. Student not found.`);
-      return ev;
-    }
-
-    if (!student.cardActive) {
-      const ev: ScanEvent = { id: `SE${Date.now()}`, studentRegNo: regNo, studentName: student.name, module: location, location, deviceId, timestamp: new Date().toISOString(), action: actions[0], details: 'Card deactivated', status: 'invalid' };
-      db.addScanEvent(ev);
-      setRecentScans(prev => [ev, ...prev].slice(0, 8));
-      show('error', `Card deactivated for ${student.name}.`);
-      return ev;
-    }
-
-    // Check for duplicate within same session
-    const recent = db.getScanEvents().find(e =>
-      e.studentRegNo === regNo && e.module === location &&
-      e.action === actions[0] &&
-      e.timestamp.slice(0, 10) === new Date().toISOString().slice(0, 10) &&
-      e.status === 'success'
-    );
-
-    if (recent && location !== 'Campus Gate' && location !== 'Bus') {
-      const ev: ScanEvent = { id: `SE${Date.now()}`, studentRegNo: regNo, studentName: student.name, module: location, location, deviceId, timestamp: new Date().toISOString(), action: actions[0], details: 'Duplicate scan', status: 'duplicate' };
-      db.addScanEvent(ev);
-      setRecentScans(prev => [ev, ...prev].slice(0, 8));
-      show('warning', `ATTENDANCE ALREADY RECORDED for ${student.name} at ${location}.`);
-      return ev;
-    }
-
-    const ev: ScanEvent = {
-      id: `SE${Date.now()}`,
-      studentRegNo: regNo,
-      studentName: student.name,
-      module: location,
-      location,
-      deviceId,
-      timestamp: new Date().toISOString(),
-      action: actions[0],
-      details: `${student.departmentCode} · ${student.section}`,
-      status: 'success',
+    return () => {
+      void stopCamera();
     };
-    db.addScanEvent(ev);
-    db.addAuditLog({ user: user?.username || '', role: user?.role || 'admin', action: `Smart Scan: ${actions[0]}`, module: location, target: regNo });
-    setRecentScans(prev => [ev, ...prev].slice(0, 8));
-    show('success', `Scan successful: ${student.name} (${regNo}) — ${actions[0]} at ${location}`);
-    return ev;
-  };
-
+  }, [stopCamera]);
   const simulateScan = () => {
     const students = db.getStudents();
     const random = students[Math.floor(Math.random() * Math.min(20, students.length))];
-    if (random) recordScan(random.registerNo);
+    if (random) void recordScan(random.cardToken || random.registerNo);
   };
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualReg.trim()) return;
-    recordScan(manualReg.trim().toUpperCase());
+    void recordScan(manualReg.trim());
     setManualReg('');
   };
 
@@ -196,9 +177,9 @@ export function SmartScannerPage() {
 
             {/* Camera view */}
             <div className="relative aspect-video bg-navy-950 rounded-2xl overflow-hidden flex items-center justify-center">
+              <div id="smartams-qr-reader" className={`w-full h-full qr-video ${cameraActive ? 'block' : 'hidden'}`} />
               {cameraActive ? (
                 <>
-                  <video ref={videoRef} className="w-full h-full object-cover" playsInline muted />
                   {/* Scan frame overlay */}
                   <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                     <div className="relative w-56 h-56">
@@ -211,7 +192,7 @@ export function SmartScannerPage() {
                       )}
                     </div>
                   </div>
-                  <div className="absolute top-3 left-3 flex items-center gap-2"><Badge variant="success"><span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" /> LIVE</Badge></div>
+                  <div className="absolute top-3 left-3 flex items-center gap-2"><Badge variant="success"><span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" /> LIVE QR</Badge></div>
                 </>
               ) : (
                 <div className="text-center text-navy-400">
@@ -228,11 +209,11 @@ export function SmartScannerPage() {
             {/* Controls */}
             <div className="flex flex-wrap gap-2 mt-4">
               {!cameraActive ? (
-                <Button variant="primary" icon={<Camera className="w-4 h-4" />} onClick={startCamera}>Start Camera</Button>
+                <Button variant="primary" icon={<Camera className="w-4 h-4" />} onClick={() => void startCamera()}>Start Camera</Button>
               ) : (
-                <Button variant="danger" icon={<StopCircle className="w-4 h-4" />} onClick={stopCamera}>Stop Camera</Button>
+                <Button variant="danger" icon={<StopCircle className="w-4 h-4" />} onClick={() => void stopCamera()}>Stop Camera</Button>
               )}
-              <Button variant="outline" icon={<RefreshCw className="w-4 h-4" />} onClick={() => { stopCamera(); setTimeout(startCamera, 100); }} disabled={!cameraActive}>Switch Camera</Button>
+              <Button variant="outline" icon={<RefreshCw className="w-4 h-4" />} onClick={() => { const next = facingMode === 'environment' ? 'user' : 'environment'; setFacingMode(next); void startCamera(next); }} disabled={!cameraActive}>Switch Camera</Button>
               <Button variant="gold" icon={<Play className="w-4 h-4" />} onClick={simulateScan}>Simulate Scan (Demo)</Button>
             </div>
             <p className="text-xs text-gray-400 mt-2">Simulate Scan is clearly marked as Demo Mode. In production, the webcam scans the QR code on the student's Smart ID.</p>
