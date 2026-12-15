@@ -197,7 +197,7 @@ jobs:
           st, stu = req("/auth/student-login", "POST", {"registration_number": "TSAMS23CSE001", "password": "student123"})
           assert st == 200 and stu.get("accessToken"), f"student login failed {st}"
           st_list, stu_rows = req("/students", token=stu["accessToken"])
-          assert st_list == 200 and isinstance(stu_rows, list) and len(stu_rows) == 1 and stu_rows[0]["registerNumber"] == "TSAMS23CSE001", f"student RLS failed: {st_list} {stu_rows}"
+          assert st_list == 200 and isinstance(stu_rows, list) and len(stu_rows) == 1 and stu_rows[0]["registerNo"] == "TSAMS23CSE001", f"student RLS failed: {st_list} {stu_rows}"
           code, _ = req("/students/TSAMS23CSE002", token=stu["accessToken"])
           assert code == 403, f"student cross-student GET expected 403 got {code}"
           code, _ = req("/analytics/academics", token=stu["accessToken"])
