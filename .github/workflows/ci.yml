@@ -2,7 +2,7 @@ name: Smart AMS CI & Docker Verification
 
 on:
   push:
-    branches: [main]
+    branches: [main, "verify/**"]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -98,6 +98,7 @@ jobs:
         run: |
           docker compose config -q
           docker compose build
+          docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}"
           docker compose up -d
           ready=0
           for i in $(seq 1 30); do
@@ -112,22 +113,136 @@ jobs:
             docker compose down -v
             exit 1
           fi
+
+          echo "=== Container Status, Non-Root & Image Hygiene ==="
+          docker compose ps
+          docker volume ls
+          docker compose exec -T backend id
+          docker compose exec -T backend sh -c 'test ! -f /app/.env && test ! -f /app/smartams_dev.db && echo "IMAGE_HYGIENE_OK"'
+          docker compose exec -T frontend sh -c 'nginx -t'
+
+          echo "=== Nginx Security Headers (HTML + Static Asset) ==="
+          curl -fsS -D - -o /dev/null http://127.0.0.1:8080/ | grep -iq "x-content-type-options: nosniff"
+          curl -fsS -D - -o /dev/null http://127.0.0.1:8080/ | grep -iq "x-frame-options: DENY"
+          asset_path=$(curl -fsS http://127.0.0.1:8080/ | grep -oE '/assets/index-[^"]+\.js' | head -n 1)
+          echo "Checking static asset headers on $asset_path"
+          curl -fsS -D - -o /dev/null "http://127.0.0.1:8080${asset_path}" | grep -iq "cache-control:.*immutable"
+          curl -fsS -D - -o /dev/null "http://127.0.0.1:8080${asset_path}" | grep -iq "x-content-type-options: nosniff"
+          curl -fsS -D - -o /dev/null "http://127.0.0.1:8080${asset_path}" | grep -iq "x-frame-options: DENY"
+
+          echo "=== Production API Docs, TrustedHost & CORS ==="
           docs_code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/docs)
           openapi_code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/openapi.json)
           echo "Backend Swagger docs codes: /docs=$docs_code /openapi.json=$openapi_code"
           [ "$docs_code" = "404" ] && [ "$openapi_code" = "404" ]
-          curl -fsSI http://127.0.0.1:8080/ | grep -iq "x-content-type-options: nosniff"
-          curl -fsSI http://127.0.0.1:8080/ | grep -iq "x-frame-options: DENY"
-          got_429=0
+          evil_host_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: evil.test" http://127.0.0.1:8000/api/v1/health)
+          echo "TrustedHost evil.test HTTP code: $evil_host_code"
+          [ "$evil_host_code" = "400" ]
+          curl -fsS -D - -o /dev/null -H "Origin: http://localhost:8080" http://127.0.0.1:8080/api/v1/health | grep -iq "access-control-allow-origin: http://localhost:8080"
+          ! curl -fsS -D - -o /dev/null -H "Origin: https://evil.test" http://127.0.0.1:8080/api/v1/health | grep -iq "access-control-allow-origin"
+
+          echo "=== Seed Isolated Docker PostgreSQL & Test Staging API + RBAC via Nginx ==="
+          docker compose exec -T backend python -c "from app.db.session import SessionLocal; from app.db.seed import seed_database; db=SessionLocal(); seed_database(db); db.close(); print('DOCKER_PG_SEEDED')"
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error
+
+          base = "http://127.0.0.1:8080/api/v1"
+
+          def req(path, method="GET", body=None, token=None):
+              headers = {}
+              data = None
+              if body is not None:
+                  data = json.dumps(body).encode()
+                  headers["Content-Type"] = "application/json"
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              r = urllib.request.Request(base + path, data=data, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(r, timeout=15) as resp:
+                      return resp.status, json.loads(resp.read().decode() or "{}")
+              except urllib.error.HTTPError as e:
+                  return e.code, {}
+
+          st, _ = req("/auth/login", "POST", {"username": "admin", "password": "wrong"})
+          assert st == 401, f"expected 401 got {st}"
+          st, adm = req("/auth/login", "POST", {"username": "admin", "password": "admin123"})
+          assert st == 200 and adm.get("accessToken"), f"admin login failed {st}"
+          tok = adm["accessToken"]
+
+          st, boot = req("/bootstrap", token=tok)
+          assert st == 200 and isinstance(boot.get("auditLogs"), list), f"/bootstrap failed: {st}"
+
+          for p in [
+              "/students",
+              "/faculty",
+              "/departments",
+              "/subjects",
+              "/timetable/slots",
+              "/exams",
+              "/fees",
+              "/hostel",
+              "/transport",
+              "/notifications",
+              "/analytics/dashboard",
+              "/reports/catalog",
+              "/ai/workload/constraints",
+              "/ai/timetable/rooms",
+              "/ai/co-attainment/subjects",
+              "/ai/predictions/cohort",
+              "/ai/library/recommendations/TSAMS23CSE001",
+          ]:
+              code, _ = req(p, token=tok)
+              assert code == 200, f"GET {p} via Nginx failed: {code}"
+
+          st, stu = req("/auth/student-login", "POST", {"registration_number": "TSAMS23CSE001", "password": "student123"})
+          assert st == 200 and stu.get("accessToken"), f"student login failed {st}"
+          code, _ = req("/analytics/academics", token=stu["accessToken"])
+          assert code == 403, f"student /analytics/academics expected 403 got {code}"
+          code, _ = req("/students", token=stu["accessToken"])
+          assert code == 403, f"student /students expected 403 got {code}"
+          code, _ = req("/analytics/dashboard", token=stu["accessToken"])
+          assert code == 200, f"student /analytics/dashboard expected 200 got {code}"
+          print("DOCKER_NGINX_STAGING_API_RBAC_OK")
+          PY
+
+          echo "=== Backup Volume & PostgreSQL pg_dump / pg_restore Drill ==="
+          docker compose exec -T backend sh -c 'touch /app/backups/.vol_probe && rm /app/backups/.vol_probe && echo "BACKUP_VOLUME_WRITABLE"'
+          docker compose exec -T postgres sh -c 'pg_dump -Fc --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /tmp/ci_staging.dump && pg_restore --list /tmp/ci_staging.dump >/dev/null && createdb -U "$POSTGRES_USER" smartams_restore_check && pg_restore --no-owner -U "$POSTGRES_USER" -d smartams_restore_check /tmp/ci_staging.dump'
+          docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d smartams_restore_check -tAc "SELECT (SELECT COUNT(*) FROM students), (SELECT COUNT(*) FROM users), (SELECT COUNT(*) FROM faculty), (SELECT COUNT(*) FROM fee_accounts), (SELECT COUNT(*) FROM timetable_slots), (SELECT version_num FROM alembic_version LIMIT 1);"'
+
+          echo "=== Nginx Rate Limiting (Auth + Scan HTTP 429) ==="
+          got_auth_429=0
           for j in $(seq 1 18); do
             code=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://127.0.0.1:8080/api/v1/auth/login -H "Content-Type: application/json" -d '{"username":"nonexistent","password":"bad"}')
             if [ "$code" = "429" ]; then
-              got_429=1
+              got_auth_429=1
               break
             fi
           done
-          echo "Nginx auth rate-limit triggered HTTP 429: $got_429"
-          [ "$got_429" = "1" ]
-          docker compose ps
-          docker volume ls
+          echo "Nginx auth rate-limit triggered HTTP 429: $got_auth_429"
+          [ "$got_auth_429" = "1" ]
+          got_scan_429=0
+          for j in $(seq 1 45); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://127.0.0.1:8080/api/v1/smart-id/verify -H "Content-Type: application/json" -d '{}')
+            if [ "$code" = "429" ]; then
+              got_scan_429=1
+              break
+            fi
+          done
+          echo "Nginx scan rate-limit triggered HTTP 429: $got_scan_429"
+          [ "$got_scan_429" = "1" ]
+
+          echo "=== Container Restart & Secret-Safe Logs ==="
+          docker compose restart backend
+          restart_ok=0
+          for k in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8080/api/v1/health/ready | grep -q '"ready"'; then
+              restart_ok=1
+              break
+            fi
+            sleep 2
+          done
+          [ "$restart_ok" = "1" ]
+          docker compose logs backend | tail -n 25
+          ! docker compose logs backend | grep -q "ci_pg_password_strong_2026"
           docker compose down -v
